@@ -2710,6 +2710,11 @@ export class Viewer extends EventDispatcher {
 
 			let profileBoxes = [];
 
+			//additions
+			// line segments
+			let lineDistanceRenderers = [];//for rendering using capsule distance around a segment. All line segments are within an array
+			//filters have to be adapted this new rendering queue.into
+
 
 			// Maintain exact order of box volumes matching mixedFilters sequence,
 			// so shader's boxFilterIndex aligns precisely with clipBoxes
@@ -2751,10 +2756,28 @@ export class Viewer extends EventDispatcher {
 				}
 			}
 
+			//////////////
+			//RENDER FILTERs
+			for (let filt of mixedFilters) {
+				if (filt && (filt.intType === FilterIntType.RENDER)) {
+					if (!lineDistanceRenderers.includes(filt)) {
+						lineDistanceRenderers.push(filt);
+					}
+				}
+			}
+
+
 			//GATHERING PROFILE BOXES
 			for (let profile of this.scene.profiles) {
 				profileBoxes.push(...profile.boxes);
 			}
+
+			//GATHERING segment lines: Means from a given list in the scene or somewhere, extract all coordinates into a  2d array
+			// for (let profile of this.scene.profiles) {
+			// 	profileBoxes.push(...profile.boxes);
+			// }
+
+
 
 			// gATHERING THE OTHER NON MIXED FILTERS
 			for (let vol of this.scene.volumes) {
@@ -2846,6 +2869,8 @@ export class Viewer extends EventDispatcher {
 				pointcloud.material.clipTask = this.clipTask;
 				pointcloud.material.clipMethod = this.clipMethod;
 
+
+
 				//////////
 				//added for classification and segmentation
 				//const pointCloudPointClusters = this.scene.pointClusters.map(cluster => cluster.filterSegmentsByPointCloud(pointcloud.identifier));
@@ -2858,8 +2883,15 @@ export class Viewer extends EventDispatcher {
 				pointcloud.material.setPointClusters(pointCloudPointClusters);
 				//pointcloud.material.setClipPlanes(clipPlanes);
 
+				////////////////// setting data for renderer
+
+				pointcloud.material.setLineDistanceRenderers(lineDistanceRenderers);//has to set its own data
+
+
 			}
 		}
+
+
 
 
 		{//commit all the mixed filters now that data is being set
@@ -2876,6 +2908,8 @@ export class Viewer extends EventDispatcher {
 			}
 
 		}
+
+
 
 
 		///////////////////////need to fix profiles, either adding them to mixed filters or to separate list

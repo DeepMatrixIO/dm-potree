@@ -873,6 +873,69 @@ function init() {
 					setPassState('tet-line', false);
 				}
 			}
+		},
+		'line-distance-filter': {
+			id: 'line-distance-filter',
+			name: 'LineDistanceFilter',
+			status: 'status-line-distance-filter',
+			checkbox: 'check-line-distance-filter',
+			passed: false,
+			run: async () => {
+				log("LINE DISTANCE FILTER: Running addStaticLineDistanceColorFilter...");
+				try {
+					const parseFloatList = (raw, fallback) => {
+						if (!raw || !raw.trim()) return fallback;
+						const vals = raw.replace(/[\[\]]/g, '').split(',').map(s => parseFloat(s.trim())).filter(n => !isNaN(n));
+						return vals.length > 0 ? vals : fallback;
+					};
+
+					const coordsInput = document.getElementById('input-line-dist-coords');
+					let floatLineString = parseFloatList(coordsInput ? coordsInput.value : '', []);
+
+					if (floatLineString.length < 6 || floatLineString.length % 3 !== 0) {
+						const lastMeasure = getLastLineDistanceMeasure();
+						if (!lastMeasure) {
+							log("ERROR: No line distance measurement with at least 2 vertices found. Draw a line with Linear Distance Tool or extract coords first.", "error");
+							setPassState('line-distance-filter', false);
+							return;
+						}
+						floatLineString = extractMeasureXYZ(lastMeasure);
+						if (coordsInput) coordsInput.value = JSON.stringify(floatLineString);
+					}
+
+					const rangesInput = document.getElementById('input-line-dist-ranges');
+					const colorsInput = document.getElementById('input-line-dist-colors');
+					const floatRanges = parseFloatList(rangesInput ? rangesInput.value : '', [0, 2, 2, 5, 5, 10]);
+					const floatColors = parseFloatList(colorsInput ? colorsInput.value : '', [1, 0, 0, 1, 1, 0, 0, 1, 0]);
+
+					if (floatRanges.length % 2 !== 0 || floatColors.length % 3 !== 0 || (floatRanges.length / 2) !== (floatColors.length / 3)) {
+						log(`ERROR: Ranges (${floatRanges.length} values -> ${floatRanges.length / 2} pairs) must match Colors (${floatColors.length} values -> ${floatColors.length / 3} RGB triplets).`, "error");
+						setPassState('line-distance-filter', false);
+						return;
+					}
+
+					if (typeof sceneSG.addStaticLineDistanceColorFilter !== 'function') {
+						log("ERROR: scene.addStaticLineDistanceColorFilter is not available on the loaded bundle. Rebuild dist/potree_module.js first.", "error");
+						setPassState('line-distance-filter', false);
+						return;
+					}
+
+					const filter = sceneSG.addStaticLineDistanceColorFilter(floatLineString, floatColors, floatRanges);
+					if (viewer && typeof viewer.requestRender === 'function') {
+						viewer.requestRender();
+					}
+
+					const numVertices = floatLineString.length / 3;
+					const numRanges = floatRanges.length / 2;
+					log(`SUCCESS [LineDistanceFilter]: Added static line distance color filter with ${numVertices} vertices (${floatLineString.length} floats), ${numRanges} distance range(s) [${floatRanges.join(', ')}] and colors [${floatColors.join(', ')}].`, "success");
+					console.log("LineDistanceFilter created:", {floatLineString, floatColors, floatRanges, filter});
+					setPassState('line-distance-filter', true);
+				} catch (err) {
+					log("ERROR in LineDistanceFilter: " + err.message, "error");
+					console.error("ERROR in LineDistanceFilter:", err);
+					setPassState('line-distance-filter', false);
+				}
+			}
 		}
 	};
 
@@ -2341,6 +2404,8 @@ function init() {
 			if (typeof viewer.requestRender === 'function') {
 				viewer.requestRender();
 			}
+			expandedMixedFilters.clear();
+			renderMixedFiltersDebugList();
 
 			log(`SUCCESS: Cleared all mixed filters, volumes and clips (${count} item(s) removed).`, 'success');
 		} catch (err) {
@@ -2363,6 +2428,250 @@ function init() {
 			clearAllMixedFilters();
 		});
 	}
+
+	function getLastLineDistanceMeasure() {
+		const measurements = sceneSG.measurements || (viewer.scene ? viewer.scene.measurements : []) || [];
+		const lineMeasures = measurements.filter(m => m.points && m.points.length >= 2);
+		if (lineMeasures.length === 0) return null;
+		const distMeasures = lineMeasures.filter(m => m.showDistances || m.name === 'Distance');
+		return distMeasures.length > 0 ? distMeasures[distMeasures.length - 1] : lineMeasures[lineMeasures.length - 1];
+	}
+
+	function extractMeasureXYZ(measure) {
+		return typeof measure.toXYZArray === 'function'
+			? measure.toXYZArray()
+			: measure.points.flatMap(p => [p.position.x, p.position.y, p.position.z]);
+	}
+
+	const btnLineDistMeasure = document.getElementById('btn-line-dist-measure');
+	if (btnLineDistMeasure) {
+		btnLineDistMeasure.addEventListener('click', (e) => {
+			e.stopPropagation();
+			const lastMeasure = getLastLineDistanceMeasure();
+			if (!lastMeasure) {
+				log("No line distance measurement with at least 2 points found. Draw a line with Linear Distance Tool first.", "error");
+				return;
+			}
+			const xyz = extractMeasureXYZ(lastMeasure);
+			const input = document.getElementById('input-line-dist-coords');
+			if (input) input.value = JSON.stringify(xyz);
+			window.__lastLineDistanceCoords = xyz;
+			log(`SUCCESS: Extracted ${lastMeasure.points.length} vertices (${xyz.length} floats) from last line distance measurement: [${xyz.map(v => typeof v === 'number' ? v.toFixed(2) : v).join(', ')}]`, "success");
+			console.log("Extracted last line distance measurement coordinates:", xyz);
+		});
+	}
+
+	const btnClearMixedFiltersLineDist = document.getElementById('btn-clear-mixed-filters-linedist');
+	if (btnClearMixedFiltersLineDist) {
+		btnClearMixedFiltersLineDist.addEventListener('click', (e) => {
+			e.stopPropagation();
+			clearAllMixedFilters();
+			renderMixedFiltersDebugList();
+		});
+	}
+
+	// -------------------------------------------------------------
+	// MIXED FILTERS DEBUG LIST (Visibility toggle + Value inspector)
+	// -------------------------------------------------------------
+	const FILTER_INT_TYPE_NAMES = {
+		0: 'MIXEDFILTER',
+		1: 'BOXVOLUME',
+		2: 'SPHEREVOLUME',
+		3: 'TETBOXVOLUME',
+		4: 'POLYGON',
+		5: 'TETCOLLECTIONVOLUME',
+		6: 'LINEBOXVOLUME',
+		7: 'LINECYLINDERVOLUME',
+		8: 'LINEDISTANCEVOLUME',
+		10: 'LOGICAL',
+		11: 'RENDER',
+		255: 'NONE'
+	};
+
+	const expandedMixedFilters = new Set();
+
+	function buildMixedFilterInspectPayload(filter, idx) {
+		const typeName = FILTER_INT_TYPE_NAMES[filter?.intType] || String(filter?.intType ?? 'unknown');
+		const info = {
+			index: idx,
+			name: filter?.name || '',
+			className: filter?.constructor?.name || typeof filter,
+			intType: `${typeName} (${filter?.intType})`,
+			visible: filter?.visible !== undefined ? filter.visible : true
+		};
+		if (filter?.enabled !== undefined) info.enabled = filter.enabled;
+		if (filter?.clip !== undefined) info.clip = filter.clip;
+		if (filter?.filterList !== undefined) info.filterList = filter.filterList;
+		if (filter?.attributeList !== undefined) info.attributeList = filter.attributeList;
+		if (filter?.integer_filter_values !== undefined) info.integer_filter_values = filter.integer_filter_values;
+		if (filter?.float_filter_values !== undefined) {
+			const vals = filter.float_filter_values;
+			info.float_filter_values_length = vals.length;
+			info.float_filter_values = vals.length > 60
+				? [...vals.slice(0, 60), `... (+${vals.length - 60} more, see console)`]
+				: vals;
+		}
+		if (filter?.position && typeof filter.position.x === 'number') {
+			info.position = [
+				Number(filter.position.x.toFixed(3)),
+				Number(filter.position.y.toFixed(3)),
+				Number(filter.position.z.toFixed(3))
+			];
+		}
+		if (filter?.scale && typeof filter.scale.x === 'number') {
+			info.scale = [
+				Number(filter.scale.x.toFixed(3)),
+				Number(filter.scale.y.toFixed(3)),
+				Number(filter.scale.z.toFixed(3))
+			];
+		}
+		if (filter?.showTet !== undefined) info.showTet = filter.showTet;
+		if (Array.isArray(filter?.boxes)) info.boxesCount = filter.boxes.length;
+		if (Array.isArray(filter?.markers)) info.markersCount = filter.markers.length;
+		if (typeof filter?.toString === 'function') {
+			const str = filter.toString();
+			if (str && str !== '[object Object]') info.summary = str;
+		}
+		return info;
+	}
+
+	function renderMixedFiltersDebugList() {
+		const listEl = document.getElementById('mixed-filters-list');
+		const countEl = document.getElementById('mixed-filters-count');
+		if (!listEl) return;
+
+		const filters = (sceneSG && Array.isArray(sceneSG.mixedFilters)) ? sceneSG.mixedFilters : [];
+		if (countEl) countEl.textContent = String(filters.length);
+
+		listEl.innerHTML = '';
+		if (filters.length === 0) {
+			const empty = document.createElement('div');
+			empty.style.cssText = 'color: #6b7280; font-style: italic; text-align: center; padding: 6px 0;';
+			empty.textContent = 'No mixedFilters in scene.';
+			listEl.appendChild(empty);
+			return;
+		}
+
+		filters.forEach((filter, idx) => {
+			const isVisible = filter?.visible !== undefined ? Boolean(filter.visible) : true;
+			const typeName = FILTER_INT_TYPE_NAMES[filter?.intType] || `TYPE_${filter?.intType ?? '?'}`;
+			const labelText = filter?.name || filter?.constructor?.name || `Filter ${idx}`;
+			const isExpanded = expandedMixedFilters.has(filter);
+
+			const row = document.createElement('div');
+			row.style.cssText = `background: rgba(15, 23, 42, 0.7); border: 1px solid rgba(255,255,255,0.08); border-radius: 6px; padding: 6px 8px; display: flex; flex-direction: column; gap: 6px; opacity: ${isVisible ? '1' : '0.55'};`;
+
+			const topBar = document.createElement('div');
+			topBar.style.cssText = 'display: flex; align-items: center; justify-content: space-between; gap: 6px;';
+
+			const left = document.createElement('div');
+			left.style.cssText = 'display: flex; align-items: center; gap: 6px; min-width: 0; flex: 1;';
+
+			const visToggle = document.createElement('input');
+			visToggle.type = 'checkbox';
+			visToggle.checked = isVisible;
+			visToggle.title = 'Toggle filter visibility';
+			visToggle.style.cssText = 'cursor: pointer; accent-color: #38bdf8; margin: 0;';
+			visToggle.addEventListener('change', (e) => {
+				e.stopPropagation();
+				const nextVis = visToggle.checked;
+				filter.visible = nextVis;
+				if ('enabled' in filter) {
+					try { filter.enabled = nextVis; } catch (_) {}
+				}
+				row.style.opacity = nextVis ? '1' : '0.55';
+				if (viewer && typeof viewer.requestRender === 'function') {
+					viewer.requestRender();
+				}
+				log(`mixedFilters[${idx}] (${labelText}) visible = ${nextVis}`, 'info');
+				if (expandedMixedFilters.has(filter)) {
+					const pre = row.querySelector('pre');
+					if (pre) pre.textContent = JSON.stringify(buildMixedFilterInspectPayload(filter, idx), null, 2);
+				}
+			});
+
+			const titleSpan = document.createElement('span');
+			titleSpan.style.cssText = 'color: #e2e8f0; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;';
+			titleSpan.textContent = `#${idx} ${labelText}`;
+			titleSpan.title = `#${idx} ${labelText} (${filter?.constructor?.name || ''})`;
+
+			const badge = document.createElement('span');
+			badge.style.cssText = 'background: rgba(56, 189, 248, 0.15); color: #38bdf8; font-size: 9px; font-weight: 700; padding: 1px 5px; border-radius: 4px; white-space: nowrap;';
+			badge.textContent = typeName;
+
+			left.appendChild(visToggle);
+			left.appendChild(titleSpan);
+			left.appendChild(badge);
+
+			const inspectBtn = document.createElement('button');
+			inspectBtn.className = 'action-btn';
+			inspectBtn.style.cssText = 'padding: 2px 7px; font-size: 10px; white-space: nowrap;';
+			inspectBtn.textContent = isExpanded ? '▾ Hide' : '🔍 Inspect';
+			inspectBtn.title = 'Inspect filter values (also logs object to browser console)';
+
+			const detailsPre = document.createElement('pre');
+			detailsPre.style.cssText = `display: ${isExpanded ? 'block' : 'none'}; margin: 0; padding: 6px; border-radius: 4px; background: #020617; color: #93c5fd; font-size: 10px; line-height: 1.35; max-height: 150px; overflow: auto; border: 1px solid #1e293b; white-space: pre-wrap; word-break: break-all;`;
+			if (isExpanded) {
+				detailsPre.textContent = JSON.stringify(buildMixedFilterInspectPayload(filter, idx), null, 2);
+			}
+
+			inspectBtn.addEventListener('click', (e) => {
+				e.stopPropagation();
+				if (expandedMixedFilters.has(filter)) {
+					expandedMixedFilters.delete(filter);
+					detailsPre.style.display = 'none';
+					inspectBtn.textContent = '🔍 Inspect';
+				} else {
+					expandedMixedFilters.add(filter);
+					const payload = buildMixedFilterInspectPayload(filter, idx);
+					detailsPre.textContent = JSON.stringify(payload, null, 2);
+					detailsPre.style.display = 'block';
+					inspectBtn.textContent = '▾ Hide';
+					console.log(`mixedFilters[${idx}] inspect:`, filter, payload);
+				}
+			});
+
+			topBar.appendChild(left);
+			topBar.appendChild(inspectBtn);
+			row.appendChild(topBar);
+			row.appendChild(detailsPre);
+			listEl.appendChild(row);
+		});
+	}
+
+	const btnRefreshMixedFilters = document.getElementById('btn-refresh-mixed-filters');
+	if (btnRefreshMixedFilters) {
+		btnRefreshMixedFilters.addEventListener('click', (e) => {
+			e.stopPropagation();
+			renderMixedFiltersDebugList();
+		});
+	}
+
+	const btnClearMixedFiltersDebug = document.getElementById('btn-clear-mixed-filters-debug');
+	if (btnClearMixedFiltersDebug) {
+		btnClearMixedFiltersDebug.addEventListener('click', (e) => {
+			e.stopPropagation();
+			clearAllMixedFilters();
+			renderMixedFiltersDebugList();
+		});
+	}
+
+	// Auto-update mixedFilters debug list on scene filter/volume events
+	[
+		'filter_added',
+		'filter_removed',
+		'volume_added',
+		'volume_removed',
+		'polygon_clip_volume_added',
+		'polygon_clip_volume_removed',
+		'mixed_filters_cleared'
+	].forEach(evtName => {
+		if (sceneSG && typeof sceneSG.addEventListener === 'function') {
+			sceneSG.addEventListener(evtName, () => renderMixedFiltersDebugList());
+		}
+	});
+
+	renderMixedFiltersDebugList();
 
 	// Auto-calculate start conditions
 	recalculateProgress();

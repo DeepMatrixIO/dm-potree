@@ -11,7 +11,7 @@ import {
 import {ElevationGradientRepeat, PointShape, PointSizeType, TreeType} from "../defines.js";
 import {Utils} from "../utils.js";
 import {PointCloudFilterList} from "../utils/Filter.js";
-import {FilterConstListType, FilterIntType} from "../utils/FilterConsts.js";
+import {FilterConstListType, FilterIntType, FilterOperationType, FilterRenderOperationType} from "../utils/FilterConsts.js";
 import {ClassificationScheme} from "./ClassificationScheme.js";
 import {Gradients} from "./Gradients.js";
 
@@ -53,6 +53,10 @@ export class PointCloudMaterial extends RawShaderMaterial {
 		this.pointClusters = [];
 		this.clipSpheres = [];
 		this.clipTetrahedralBoxes = [];
+
+		this.lineDistanceFilters = [];
+		this.lineDistanceFiltersTexture = [];//where all lines colors and ranges are stored
+
 
 		// adding all extra arrays for filtering and custom  rendering order for clips
 		this.mixedFilters = [];//arbitrary array to store either box clips, polygon clips or even filters to be applied in order, each returns true false
@@ -178,6 +182,10 @@ export class PointCloudMaterial extends RawShaderMaterial {
 			clipPolygonVCount: {type: 'iv', value: []},
 			clipPolygonVP: {type: 'Matrix4fv', value: []},
 
+			//counting the number of distance renderers and the actual filters
+			lineDistanceRenderersCount: {type: 'i', value: 0},//how many line distance rendererers are
+			lineDistanceRenderers: {type: '4fv', value: []},//the actual filters for distance rendering, flatten once
+
 
 
 			visibleNodes: {type: 't', value: this.visibleNodesTexture},
@@ -229,6 +237,11 @@ export class PointCloudMaterial extends RawShaderMaterial {
 
 
 		};
+
+
+		//2dTexture to store lineDistance filter values, overriding uniforms capacity
+		this.vectorTexture = [];
+
 
 		this.classification = ClassificationScheme.DEFAULT;
 
@@ -647,7 +660,7 @@ export class PointCloudMaterial extends RawShaderMaterial {
 
 		if (volumeBoxCounts && Array.isArray(volumeBoxCounts)) {
 			const arr = new Int32Array(Math.max(16, volumeBoxCounts.length));
-			for (let i = 0; i < volumeBoxCounts.length; i++) {
+			for (let i = 0;i < volumeBoxCounts.length;i++) {
 				arr[i] = volumeBoxCounts[i];
 			}
 			this.uniforms.clipTetVolumeBoxCounts.value = arr;
@@ -701,6 +714,43 @@ export class PointCloudMaterial extends RawShaderMaterial {
 	}
 
 
+
+	//is a mixed filter but data is set differently
+	//it also uses PointCloudRenderFilter
+	setLineDistanceRenderers(lineDistanceFilters) {
+		if (!lineDistanceFilters) {
+			return;
+		}
+		//unsure about this
+		let doUpdate =
+			this.lineDistanceFilters.length !== lineDistanceFilters.length &&
+			(lineDistanceFilters.length === 0 || this.lineDistanceFilters.length === 0);
+
+		//setting uniform count value per boxes, not per tetrahedron
+		this.uniforms.lineDistanceRenderersCount.value = lineDistanceFilters.length;
+		//check if needs to update toggle filter in defines
+		this.lineDistanceFilters = lineDistanceFilters;
+		if (doUpdate) {
+			this.setDefine("num_line_distance_filters", "#define num_line_distance_filters " + this.lineDistanceFilters.length);//logical filter arrays
+			//neeed to update texture size or keep it fixed?
+			// this.lineDistanceFiltersTextureSize = this.updateTextureSize()//is it required?
+			this.updateShaderSource();//only if it has changed size, but may be avoided
+
+		}
+
+		//need to flatten all distance mixed filters but also the textures
+
+		lineDistanceFilters.forEach(filter => {
+
+			// filter._updateFilter();
+			// console.log("RENDER : ", filter.intType);
+
+		})
+
+
+
+
+	}
 
 
 	//always set define variables before updating the shader code, but can be set here
@@ -762,6 +812,7 @@ export class PointCloudMaterial extends RawShaderMaterial {
 
 
 	//stored in filterAttributes , the packed name is only used in the shader and potreeRenderer
+	//not in use
 	setFilterPackedAttributes(attributeNames) {
 		if (attributeNames === undefined || attributeNames === null) {
 			this.filterPackedAttributes = [];//reset the array

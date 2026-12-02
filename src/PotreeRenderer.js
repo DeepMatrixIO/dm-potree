@@ -1444,8 +1444,11 @@ export class Renderer {
 			let numClipSpheres = (material.clipSpheres && material.clipSpheres.length) ? material.clipSpheres.length : 0;
 			let numClipPolygons = (material.clipPolygons && material.clipPolygons.length) ? material.clipPolygons.length : 0;
 
+			//added rendering options
 			let numClipTetrahedralBoxes = (material.clipTetrahedralBoxes && material.clipTetrahedralBoxes.length) ? material.clipTetrahedralBoxes.length : 0;
 
+			// let numLinearDistanceFilters = (material.linearDistanceFilters && material.linearDistanceFilters.length) ? material.linearDistanceFilters.length : 0;
+			let numLinearDistanceFilters = (material.numLinearDistanceFilters); //as they are directly set from the material, no extra checkups
 
 			let numClipProfileBoxes = (material.clipProfileBoxes && material.clipProfileBoxes.length) ? material.clipProfileBoxes.length : 0;
 
@@ -1461,6 +1464,9 @@ export class Renderer {
 				`#define max_clip_tet_volumes 16`,
 
 				`#define num_clipprofileboxes ${numClipProfileBoxes}`,//profiles being taken out
+
+
+				`#define num_lineDistanceRenderers ${numLinearDistanceFilters}`,//werent they already set?
 
 			];
 			////////////////////////////////////////////////////
@@ -2011,6 +2017,31 @@ export class Renderer {
 
 
 			}
+
+
+
+			//setting locations for mixed list of filters
+			const lMixedFilters = shader.uniformLocations['uMixedFilters[0]'];//variable location name
+			gl.uniform1iv(lMixedFilters, material.uniforms.uMixedFilters.value);//setting the mixed filters
+
+			const lFilterAttributes = shader.uniformLocations['uFilterAttributes[0]'];//packed attributes per point, indexed
+			gl.uniform1fv(lFilterAttributes, material.uniforms.filterAttributes.value);//attribute index for packed values
+
+			const lFilterList = shader.uniformLocations['uFilterList[0]'];
+			gl.uniform1iv(lFilterList, material.uniforms.uFilterList.value);//setting the filter list
+
+			const lIntegerFilterValues = shader.uniformLocations['uIntegerFilterValues[0]'];
+			gl.uniform1iv(lIntegerFilterValues, material.uniforms.integer_filter_values.value);//setting the integer filter values
+
+			const lFloatFilterValues = shader.uniformLocations['uFloatFilterValues[0]'];
+			gl.uniform1fv(lFloatFilterValues, material.uniforms.float_filter_values.value);//setting the float filter values
+
+			//////////////////////////////////
+			// Adding line distance rendering step
+			//
+			const lFloatFilterValuesTexture = shader.uniformLocations['uFloatFilterValues[0]'];
+			gl.uniform1fv(lFloatFilterValues, material.uniforms.float_filter_values.value);//setting the float filter values
+
 
 
 

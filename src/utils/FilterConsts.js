@@ -16,7 +16,12 @@ export class FilterIntType {
 	static LINEDISTANCEVOLUME = 8; //cylinder filter based on distance from the line to the nearest points
 
 
+
+
 	static LOGICAL = 10; //point cloud volume filter, i.e. a point cloud is used as a filter
+
+	static RENDER = 11; //RENDER POINTS ACCORDING TO DISTANCE TO LINE SEGMENTS
+
 	static NONE = 255; //no filter
 }
 
@@ -24,6 +29,7 @@ export class FilterConstListType {
 
 	static INTEGER_LIST = 0;
 	static FLOAT_LIST = 1;
+	static TEXTURE_LIST = 2;
 }
 
 //THE REAL ISSUE IS HOW TO ENCODE LOGIC OPERATIONS BETWEEN FILTERS TO BE APPLICABLE TO A POINTCLOUD
@@ -66,6 +72,28 @@ export class FilterOperationType {
 	static COLORIZE = 100;//filter encodes color in float array and sets start index. Color is vec3??? Side effect is to set highlight color
 	static DISTANCE_MAP = 101;//filter encodes color in float array and sets start index. Color is vec3??? Side effect is to set highlight color
 
+	// static CAPSULE_DISTANCE = 102;//render filter encoding number of colors, color ranges,  line vertices
+
+
+
+
 	static STOP = 254;
 	static ALL = 255;
+
+
+
+};
+
+export class FilterRenderOperationType {
+	static COLORIZE = 100;//filter encodes color in float array and sets start index. Color is vec3??? Side effect is to set highlight color
+	static DISTANCE_MAP = 101;//filter encodes color in float array and sets start index. Color is vec3??? Side effect is to set highlight color
+
+	static CAPSULE_DISTANCE = 102;//render
 }
+
+// export class FilterArrayType {
+// 	//for the array types on filters , three options exist
+// 	static INTEGER_FILTER_ARRAY = 0;
+// 	static FLOAT_FILTER_ARRAY = 1;
+// 	static TEXTURE_FILTER_ARRAY = 2;
+// }

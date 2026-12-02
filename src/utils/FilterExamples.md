@@ -223,6 +223,112 @@ filter = [102 (distance_map_nonuniform), 4(number_of_colors or equal distance zo
 
 So based on distance, we check which  color index is used using for... which may be slow
 
+===============================
+- CAPSULE DISTANCE
+used for catenaries to asign a color based on the capsule distance to a line string, uses textures to store data
+* Operator: CAPSULE_DISTANCE = 102
+Uses a texture based array, Example on 4 colors
+float structure=
+[ range_start_1,range_end_1,
+  range_start_2,range_end_2,
+  range_start_3,range_end_3,
+  range_start_4,range_end_4,
+ //uses rgba
+ r1,g1,b1,a1,
+ r2,g2,b2,a2,
+ r3,g3,b3,a3,
+ r4,g4,b4,a4,
+  v1x,v1y,v1z,
+  v2x,v2y,v2z,
+  v3x,v3y,v3z,
+  v4x,v4y,v4z,
+  ...
+  ]
+
+example on 4 colors and 8 vertices:
+float values = [
+	0, 1,	//range1
+	1, 2,	//range2
+	2, 6,	//range3
+	8, 9, 	//range4 does not have to be continuous
+
+	//colors as float 0.0 - 1.0
+	0.6, 0.4, 0.1, 1.0,	//color1
+	0.1, 0.5, 0.3, 1.0,	//color2
+	0.2, 1.0, 0.0, 1.0,	//color3
+	1.0, 0.5, 0.3, 1.0	//color4
+
+	//vertices
+	v1x,v1y,v1z,
+	v2x,v2y,v2z,
+	v3x,v3y,v3z,
+	v4x,v4y,v4z,
+	v5x,v5y,v5z,
+	v6x,v6y,v6z,
+	v7x,v7y,v7z,
+	v8x,v8y,v8z
+	]
+
+filter = [
+	102 (capsule_distance),
+	4(number_of_colors at a given range),
+	0(float_texture_offset),
+	8 (number_of_vertices),
+	2 (sata encoded in texture)
+	]
+
+So this starts coloring from distance 1 up to 9 using 4 colors, skipping distance  6 up to 8. For the 4 color ranges, 4 colors are defined and 8 vertices used to build 8-1 =7 segments.
+
+
+As multiple line segments are encoded, and each segment may use different colors, we need to encode the colors in the same texture, and use the same logic as for the non uniform distance map. At the end a large texture can hold much data =than uniforms only.
+
+Te only requirement it to avoid computation on the whole pointclouds by checking if th e octree node is used for the line.
+
+Changes occur in
+FilterConsts.js to set constants,
+Filter.js to fill the values on the constuctor for  PointCloudFilter.
+viewer.js, creating defines values and setting  material
+PotreeRenderer.js, commiting the actual uniforms and textures
+
+
+As multiple segments can be drawn as capsule_distance , each line  feature  is a filter.
+
+
+
+To append or serialize two filters, the float offset value is used
+
+filter = [
+	102 (capsule_distance),
+	4(number_of_colors at a given range),
+	0(float_texture_offset),
+	8 (number_of_vertices),
+	2 (sata encoded in texture)
+	]
+
+	filter = [
+	102 (capsule_distance),
+	3(number_of_colors at a given range),
+	0(float_texture_offset),
+	5 (number_of_vertices),
+	2 (sata encoded in texture)
+	]
+
+The offset is computer as:  number of colors x2 + number of colors x 4 + number of vertices x 3 on the new filter
+
+after serialize becomes:
+
+[102,4,0,8,2,
+ 102,3,4x2 + 4x4 + 8x3 = 8 + 16 + 24 = 48(offset),5,2,
+]
+
+The texture size is
+4x2 + 4x4 + 8x3 = 8 + 16 + 24 = 48 floats.
++
+3x2 + 3x4 + 5x3 = 6 + 12 + 15 = 33 floats.
+Total = 81 floats.
+
+
+===============================
 
 
 

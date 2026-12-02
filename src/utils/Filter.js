@@ -3,7 +3,7 @@
 //in particular, each filter contains a code to enablie disable visibility based on a commited list of classes ASPRS classification like.
 // to allow visibility of a particular class,
 
-import {FilterConstListType, FilterIntType, FilterOperationType} from "./FilterConsts";
+import {FilterConstListType, FilterIntType, FilterOperationType, FilterRenderOperationType} from "./FilterConsts";
 
 
 //import {a} from '@react-spring/web';
@@ -64,6 +64,43 @@ export class PointCloudFilter {
 			this.name = "STOP";
 			return;
 		}
+
+		if (operator === FilterOperationType.RENDER) {
+			//colorize is tied to agiven list of classes and visiblity.
+
+
+
+			if (
+				list_type == FilterConstListType.TEXTURE_LIST &&
+				float_filter_values.length > 0 &&
+				//integer_filter_values.length === 0 &&
+				index2 < float_filter_values.length
+			) {
+				//use float values
+				list_type = FilterConstListType.TEXTURE_LIST;
+				let numVertices = index1;
+				let offset = index2;
+				let numColors = index3;
+
+				this.filterList.push([
+					operator,
+					numVertices,
+					offset,
+					numColors,
+					list_type,
+				]); //flat value list
+				this.name = "RENDER";
+
+				this.float_filter_values = float_filter_values;//will be mapped later to textures
+
+			}
+			return;
+
+
+
+		}
+
+
 		if (operator === FilterOperationType.COLORIZE) {
 			//colorize is tied to agiven list of classes and visiblity.
 
@@ -406,6 +443,385 @@ export class PointCloudFilter {
 	//evaluated the current filter in js . A set of fiters is logically applied and push into a stack so it can be evaluated.
 	//point contains all the information required to evaluate the filter, such as attributes and values.
 
+	eval(point) {
+		let results = [];
+		let lastOperations = []; //default operation is AND, as this is a selection filter
+
+		for (const filter of this.filterList) {
+			let currentResult = true;
+			const operation = filter[0];
+			const attrIndex = filter[1];
+			const constIndex = filter[2];
+			const optNumber = filter[3]; //optional constant index for dual value operations, -1 if not used
+			const listType = filter[4]; //0 integer list, 1 float list
+
+			let attributeValue = point[this.attributeList[attrIndex]];
+			let attributeValue2 = null;
+			let constantValue = 0;
+
+			let constantValue2 = 0; //used for range operations
+			if (listType === FilterConstListType.INTEGER_LIST) {
+				constantValue = this.integer_filter_values[constIndex];
+			} else if (listType === FilterConstListType.FLOAT_LIST) {
+				constantValue = this.float_filter_values[constIndex];
+			}
+			//evaluate the filter operation
+			let res = false;
+
+			switch (operation) {
+				//first attribute is always retrieved
+				case FilterOperationType.EQUALS_CONST:
+					res = attributeValue === constantValue;
+					results.push(res);
+
+					break;
+				case FilterOperationType.EQUALS_ATTR:
+					attributeValue2 = point[this.attributeList[constIndex]]; //uses the second filter index
+					res = attributeValue === attributeValue2;
+					results.push(res);
+					break;
+				case FilterOperationType.LESS_CONST:
+					res = attributeValue < constantValue;
+					results.push(res);
+
+					break;
+				case FilterOperationType.LESS_ATTR:
+					attributeValue2 = point[this.attributeList[constIndex]]; //uses the second filter index
+					res = attributeValue < attributeValue2;
+					results.push(res);
+
+					break;
+				case FilterOperationType.LEQ_CONST:
+					res = attributeValue <= constantValue;
+					results.push(res);
+					break;
+				case FilterOperationType.LEQ_ATTR:
+					attributeValue2 = point[this.attributeList[constIndex]]; //uses the second filter index
+					res = attributeValue <= attributeValue2;
+					results.push(res);
+					break;
+
+				case FilterOperationType.GREATER_CONST:
+					res = attributeValue > constantValue;
+					results.push(res);
+					break;
+				case FilterOperationType.GREATER_ATTR:
+					attributeValue2 = point[this.attributeList[constIndex]]; //uses the second filter index
+					res = attributeValue > attributeValue2;
+					results.push(res);
+					break;
+				case FilterOperationType.GREATEREQ_CONST:
+					res = attributeValue >= constantValue;
+					results.push(res);
+					break;
+				case FilterOperationType.GREATEREQ_ATTR:
+					attributeValue2 = point[this.attributeList[constIndex]]; //uses the second filter index
+					res = attributeValue >= attributeValue2;
+					results.push(res);
+					break;
+
+				//range operations
+				case FilterOperationType.RANGE_INCINC:
+
+					if (listType === FilterConstListType.INTEGER_LIST) {
+						constantValue = this.integer_filter_values[constIndex];
+						constantValue2 = this.integer_filter_values[optNumber]; //get the second constant value
+					} else if (listType === FilterConstListType.FLOAT_LIST) {
+						constantValue = this.float_filter_values[constIndex];
+						constantValue2 = this.float_filter_values[optNumber]; //get the second constant value
+					}
+
+
+					res =
+						constantValue <= attributeValue && attributeValue <= constantValue2;
+					results.push(res);
+					break;
+
+				case FilterOperationType.RANGE_EXINC:
+					constantValue2 = this.float_filter_values[optNumber]; //get the second constant value
+					res =
+						constantValue < attributeValue && attributeValue <= constantValue2;
+					results.push(res);
+					break;
+
+				case FilterOperationType.RANGE_INCEX:
+					constantValue2 = this.float_filter_values[optNumber]; //get the second constant value
+					res =
+						constantValue < attributeValue && attributeValue <= constantValue2;
+					results.push(res);
+					break;
+
+				case FilterOperationType.RANGE_EXEX:
+					constantValue2 = this.float_filter_values[optNumber]; //get the second constant value
+					res =
+						constantValue < attributeValue && attributeValue < constantValue2;
+					results.push(res);
+					break;
+
+				//list operations
+				case FilterOperationType.IN:
+					res = false;
+
+					if (listType === FilterConstListType.INTEGER_LIST) {
+						//res= this.integer_filter_values.slice(optNumber, constIndex).includes(attributeValue);
+						res = this.integer_filter_values
+							.slice(constIndex, optNumber + 1)
+							.includes(attributeValue);
+					}
+					if (listType === FilterConstListType.FLOAT_LIST) {
+						//res= this.float_filter_values.slice(optNumber, constIndex).includes(attributeValue);
+						res = this.float_filter_values
+							.slice(constIndex, optNumber + 1)
+							.includes(attributeValue);
+					}
+
+					results.push(res);
+			}
+			//this is a stub, as each filter should implement its own evaluation logic
+			//for now, we just return true, as this is a selection filter
+		}
+
+		//need something to return, fix it later
+		if (results.length === 0) {
+			return true; //if no filters are supplied, means all so return true
+		} else {
+			return results[0];
+		}
+	}
+
+
+	toJSON() {
+		return {
+			name: this.name,
+			intType: this._intType,
+			attributeList: this.attributeList,
+			filterList: this.filterList,
+			integer_filter_values: this.integer_filter_values,
+			float_filter_values: this.float_filter_values,
+			visible: this.visible,
+			initialized: this.initialized,
+			enabled: this.enabled,
+			groupId: this.groupId
+		};
+	}
+
+	static fromJSON(data) {
+		let filter = new PointCloudFilter(
+
+			data.filterList[0][0],//operator
+			data.filterList[0][1],//index1
+			data.filterList[0][2],//index2
+			data.filterList[0][3],//index3
+			data.filterList[0][4],//list type
+			data.attributeList,//array of attributes
+			data.integer_filter_values,//data values
+			data.float_filter_values//data values
+		);
+		filter.name = data.name;
+		filter._intType = data.intType;
+		filter.visible = data.visible;
+		filter.initialized = data.initialized;
+		filter.enabled = data.enabled;
+		filter.groupId = data.groupId || 0; //default to 0 if not provided
+		return filter;
+	}
+}
+
+
+//used exclusivly for rendering colors based on something
+export class PointCloudRenderFilter {
+	_intType = FilterIntType.RENDER;//
+	_groupId = 0;
+
+
+	constructor(
+		operator = FilterRenderOperationType.COLORIZE,//default
+		//filter = [],
+
+		index1 = 0, //attr index
+		index2 = 0, // attr or constant index
+		index3 = -1, //optional constant index for dual value operations  or -1
+		list_type = 0, //0 integer list by default, 1 float
+
+		attributeList = [],
+		integer_filter_values = [],
+		float_filter_values = [],
+
+	) {
+
+
+		// used to group volumes, e.g. for filtering
+		this.operator = operator; //filter operation type, default is STOP
+		this.name = this.getFilterName(); //filter operation type, default is COLORIZE
+		//this.enabled = true; //filter is enabled by default
+		this.visible = true; // to make it compatible with checkups
+		this.initialized = true; // always initialized
+		this.enabled = this.visible; //same value as visible
+
+		this.attributeList = attributeList;
+		this.filterList = []; //filter is a single array with all the values
+		this.integer_filter_values = integer_filter_values;
+		this.float_filter_values = float_filter_values;
+
+		// let operator=filter[0]; //first item is the operator, if not provided, it is set to ALL
+
+
+		if (operator === FilterRenderOperationType.COLORIZE) {
+			//colorize is tied to agiven list of classes and visiblity.
+
+			this.filterList.push([
+				operator,
+				// -1,
+				index1,
+				0,
+				-1,
+				1])
+			this.name = "COLORIZE";
+			return;
+		}
+
+		if (operator === FilterRenderOperationType.DISTANCE_MAP) {
+			//colorize is tied to agiven list of classes and visiblity.
+
+			this.filterList.push([
+				operator,
+				index1,
+				index2,
+				index3,
+				list_type])
+			this.name = "DISTANCE_MAP";
+			return;
+		}
+
+
+
+
+		if (operator === FilterRenderOperationType.CAPSULE_DISTANCE) {
+			//colorize is tied to agiven list of classes and visiblity.
+
+
+
+			if (
+				list_type == FilterConstListType.TEXTURE_LIST &&
+				float_filter_values.length > 0 &&
+				//integer_filter_values.length === 0 &&
+				index2 < float_filter_values.length
+			) {
+				//use float values
+				list_type = FilterConstListType.TEXTURE_LIST;
+				let numVertices = index1;
+				let offset = index2;
+				let numColors = index3;
+
+				this.filterList.push([
+					operator,
+					numVertices,
+					offset,
+					numColors,
+					list_type,
+				]); //flat value list
+				this.name = "RENDER";
+
+				this.float_filter_values = float_filter_values;//will be mapped later to textures
+
+			}
+			return;
+
+
+
+		}
+
+
+
+
+
+		if (
+			integer_filter_values.length === 0 &&
+			float_filter_values.length === 0 &&
+			attributeList.length === 0
+			// operator !== FilterOperationType.ALL &&
+			// operator !== FilterOperationType.NOT
+		) {
+			// throw new Error(
+			// 	'PCSelectionFilter: At least one integer or float value is required for the filter.'
+			// );
+			// this._intType = FilterIntType.NONE; //
+			return;
+		}
+
+
+	}
+
+	get groupId() {
+		return this._groupId;
+	}
+	set groupId(value) {
+		this._groupId = value;
+	}
+
+
+	getFilterName() {
+
+
+
+		if (this.operator === FilterRenderOperationType.COLORIZE) {
+			return "COLORIZE";
+		}
+		if (this.operator === FilterRenderOperationType.CAPSULE_DISTANCE) {
+			return "CAPSULE_DISTANCE";
+		}
+		if (this.operator === FilterRenderOperationType.DISTANCE_MAP) {
+			return "DISTANCE_MAP";
+		}
+		return "UNKNOWN";
+
+
+	}
+
+
+	get intType() {
+		return this._intType;
+	}
+
+	set intType(value) {
+		this._intType = value;
+		if (value !== FilterIntType.RENDER) {
+			throw new Error(
+				'PCSelectionFilter: Only RENDER filter type is supported for point cloud filters.'
+			);
+		}
+	}
+
+	set enabled(value) {
+		this.visible = value; //used to enable or disable the filter. Used by 3d Objects
+	}
+
+	get enabled() {
+		return this.visible; //used to enable or disable the filter. Used by 3d Objects
+	}
+
+
+	// TODO  Update this
+	toString() {
+		return `PCSelectionFilter: ${this.attributeList.join(
+			', '
+		)} | ${this.filterList
+			.map(
+				(f) =>
+					`(${this.attributeList[f[1]]}  ${FilterOperationType[f[0]]} ${f[2] + '=>' + this.integer_filter_values[f[2]]
+					}, ${f[3] == 0 ? 'INTEGER LIST' : 'FLOAT LIST'})`
+			)
+			.join(', ')} INT[${this.integer_filter_values}] FLOAT[${this.float_filter_values
+			}]`;
+	}
+
+
+	//evaluated the current filter in js . A set of fiters is logically applied and push into a stack so it can be evaluated.
+	//point contains all the information required to evaluate the filter, such as attributes and values.
+
+	//this is not evaluated directly
+
+	//TODO REMOvE
 	eval(point) {
 		let results = [];
 		let lastOperations = []; //default operation is AND, as this is a selection filter

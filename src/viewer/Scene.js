@@ -3,8 +3,8 @@ import {Annotation} from "../Annotation.js";
 import {CameraMode} from "../defines.js";
 import {EventDispatcher} from "../EventDispatcher.js";
 import {Utils} from "../utils.js";
-import {PointCloudFilter} from "../utils/Filter.js";
-import {FilterIntType, FilterOperationType} from "../utils/FilterConsts.js";
+import {PointCloudFilter, PointCloudRenderFilter} from "../utils/Filter.js";
+import {FilterIntType, FilterOperationType, FilterConstListType} from "../utils/FilterConsts.js";
 import {PolygonClipVolume} from "../utils/PolygonClipVolume.js";
 import {BoxVolume, SphereVolume} from "../utils/Volume.js";
 import {LineBoxVolume} from "../utils/LineVolume.js";
@@ -36,7 +36,7 @@ export class PScene extends EventDispatcher {
 		this.profiles = [];
 		this.volumes = [];
 		this.polygonClipVolumes = [];
-
+		this.lineDistanceColorVolumes = [];//reference geometries for color distance rendering. See addSTaticLineDistanceColorFilter()
 
 		///////////////////////////
 		// this.mixedVolumes = []; //added to keep the insertion order of all volumes, including polygon clip volumes and other mixed volumes.
@@ -346,6 +346,85 @@ export class PScene extends EventDispatcher {
 	}
 
 
+	/**
+	 *  Given a  line string, colors, and distance ranges  around the line, colorize the pointcloud based on the capsule distance around the line .
+	 * @param {*} floatLineString  array of x,y,z values
+	 * @param {*} floatColors array of r,g,b values
+	 * @param {*} floatRanges array of min,max distance ranges values
+	 * @returns
+	 */
+	addStaticLineDistanceColorFilter(floatLineString, floatColors, floatRanges) {//
+
+		let numColors = floatColors.length / 3;
+		let numRanges = floatRanges.length / 2;//should match numColors and order
+		let numVertices = floatLineString.length / 3;
+
+		//the first change  is the  use of RenderFilter class
+		let filter = new PointCloudRenderFilter(
+			FilterOperationType.RENDER,//operator value
+			numVertices, //attribute index, not used as color is no attribute here. Set to 0. Can be used to store classification
+			0, //kept offset initially zero
+			numRanges, //same as num Colors
+			FilterConstListType.TEXTURE_LIST,//float array is used
+			[],//attribute list, unused
+			[],//integer list not used
+			[...floatRanges, ...floatColors, ...floatLineString]//float list with all values encoded
+			//at runtime will be stored or encoded as texture and aligned to texture
+
+
+
+		);
+
+		//to avoid issues, is just a JSON definition
+		//this.filters.push(filter);//order is kept in this array
+		this.mixedFilters.push(filter);//order is kept in this array
+		// this.volumes.push(volume);
+		this.dispatchEvent({
+			'type': 'filter_added',
+			'scene': this,
+			'filter': filter
+		});
+		return filter;
+	}
+
+
+	/**
+	 *  Given a set of lines strings, color  the pointclouds around by their distance (capsule distance) using one or more distance ranges and solid colors
+	 * @param {*} r
+	 * @param {*} g
+	 * @param {*} b
+	 * @param {*} classification_value
+	 * @returns
+	 */
+	addStaticBatchLineDistanceColorFilter(r, g, b, classification_value = 0) {//filter i set of objects containing all items, making easier to manage items
+
+		let filter = new PointCloudFilter(
+			FilterOperationType.COLORIZE,//operator value
+			classification_value, //attribute index, not used as color is no attribute here. Set to 0. Can be used to store classification
+			0, //optional second attribute index or value index, not used. Set to 0
+			-1, //
+			1,//float array is used
+			[],//attribute list
+			[],//integer list not used
+			[r, g, b]//float list with color values
+
+		);
+
+		//to avoid issues, is just a JSON definition
+		//this.filters.push(filter);//order is kept in this array
+		this.mixedFilters.push(filter);//order is kept in this array
+		// this.volumes.push(volume);
+		this.dispatchEvent({
+			'type': 'filter_added',
+			'scene': this,
+			'filter': filter
+		});
+		return filter;
+	}
+
+
+
+
 	//helper function to add coloring based on a predefined color gradient  as a Filter
 	addStaticDistanceGradient(startDistance, endDistance, numColors, gradient) {//filter i set of objects containing all items, making easier to manage items
 
@@ -635,7 +714,12 @@ export class PScene extends EventDispatcher {
 					json.mixedFilters.push(filter.toJSON());
 				} else if (filter.intType === FilterIntType.LOGICAL) {
 					json.mixedFilters.push(filter.toJSON());
-				} else {
+				}
+				else if (filter.intType === FilterIntType.RENDERING) {
+					json.mixedFilters.push(filter.toJSON());
+				}
+
+				else {
 					console.warn("Unknown filter type", filter);
 				}
 			}

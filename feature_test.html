@@ -1121,6 +1121,75 @@
 								title="Remove all tetrahedral line volumes">🗑️ Clear Filters</button>
 						</div>
 					</div>
+
+					<!-- Line Distance Color Filter -->
+					<div class="test-item" id="item-line-distance-filter">
+						<div class="test-meta">
+							<div class="test-title-area">
+								<span class="test-title">18. Line Distance Color Filter</span>
+								<span class="test-desc">Extract vertices from the latest line measurement and call
+									<code>addStaticLineDistanceColorFilter</code>.</span>
+							</div>
+							<div class="status-container">
+								<span class="status-badge status-idle" id="status-line-distance-filter">Untested</span>
+							</div>
+						</div>
+						<div style="display: flex; flex-direction: column; gap: 4px; margin-top: 4px;">
+							<div style="display: flex; gap: 6px; align-items: center;">
+								<label for="input-line-dist-coords"
+									style="font-size: 11px; color: #9ca3af; white-space: nowrap; min-width: 52px;">Coords:</label>
+								<input type="text" id="input-line-dist-coords"
+									placeholder="[x0, y0, z0, x1, y1, z1, ...]"
+									style="flex: 1; min-width: 0; padding: 4px 6px; font-size: 11px; font-family: monospace; background: rgba(0,0,0,0.4); border: 1px solid rgba(255,255,255,0.15); color: #e5e7eb; border-radius: 4px;">
+								<button class="action-btn" id="btn-line-dist-measure"
+									title="Extract coordinates from the last line distance measurement"
+									style="padding: 4px 8px; font-size: 11px; white-space: nowrap;">📍 Last Measure</button>
+							</div>
+							<div style="display: flex; gap: 6px; align-items: center;">
+								<label for="input-line-dist-ranges"
+									style="font-size: 11px; color: #9ca3af; white-space: nowrap; min-width: 52px;">Ranges:</label>
+								<input type="text" id="input-line-dist-ranges" value="0, 2, 2, 5, 5, 10"
+									placeholder="min0, max0, min1, max1, ..."
+									style="flex: 1; min-width: 0; padding: 4px 6px; font-size: 11px; font-family: monospace; background: rgba(0,0,0,0.4); border: 1px solid rgba(255,255,255,0.15); color: #e5e7eb; border-radius: 4px;">
+							</div>
+							<div style="display: flex; gap: 6px; align-items: center;">
+								<label for="input-line-dist-colors"
+									style="font-size: 11px; color: #9ca3af; white-space: nowrap; min-width: 52px;">Colors:</label>
+								<input type="text" id="input-line-dist-colors" value="1, 0, 0, 1, 1, 0, 0, 1, 0"
+									placeholder="r0, g0, b0, r1, g1, b1, ..."
+									style="flex: 1; min-width: 0; padding: 4px 6px; font-size: 11px; font-family: monospace; background: rgba(0,0,0,0.4); border: 1px solid rgba(255,255,255,0.15); color: #e5e7eb; border-radius: 4px;">
+							</div>
+						</div>
+						<div class="test-actions-row" style="margin-top: 6px; flex-wrap: wrap; gap: 6px;">
+							<label class="manual-check">
+								<input type="checkbox" id="check-line-distance-filter"> Checked Passed
+							</label>
+							<button class="action-btn" id="btn-line-distance-filter" name="LineDistanceFilter"
+								title="Extract vertices from latest line measurement and call addStaticLineDistanceColorFilter">LineDistanceFilter</button>
+							<button class="action-btn" id="btn-clear-mixed-filters-linedist"
+								style="padding: 4px 8px; font-size: 11px; white-space: nowrap; background: rgba(239, 68, 68, 0.2); border-color: rgba(239, 68, 68, 0.4); color: #fca5a5;"
+								title="Remove all mixed filters">🗑️ Clear Filters</button>
+						</div>
+					</div>
+				</div>
+			</div>
+
+			<!-- MIXED FILTERS DEBUG LIST -->
+			<div class="category-card" id="card-mixed-filters-debug">
+				<div class="category-header" style="align-items: center;">
+					<span>🔍 MIXED FILTERS DEBUG <span class="category-badge" id="mixed-filters-count" style="margin-left: 4px;">0</span></span>
+					<div style="display: flex; gap: 6px; align-items: center;">
+						<button class="action-btn" id="btn-refresh-mixed-filters"
+							title="Refresh mixedFilters list"
+							style="padding: 2px 7px; font-size: 10px;">↻ Refresh</button>
+						<button class="action-btn" id="btn-clear-mixed-filters-debug"
+							title="Remove all mixedFilters"
+							style="padding: 2px 7px; font-size: 10px; background: rgba(239, 68, 68, 0.2); border-color: rgba(239, 68, 68, 0.4); color: #fca5a5;">🗑️ Clear</button>
+					</div>
+				</div>
+				<div id="mixed-filters-list"
+					style="max-height: 220px; overflow-y: auto; padding: 8px 10px; display: flex; flex-direction: column; gap: 6px; font-size: 11px;">
+					<div style="color: #6b7280; font-style: italic; text-align: center; padding: 6px 0;">No mixedFilters in scene.</div>
 				</div>
 			</div>
 
