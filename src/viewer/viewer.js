@@ -16,7 +16,7 @@ import {
 	WebGLRenderer
 } from "three";
 import {CameraMode, ClipMethod, ClipTask, ElevationGradientRepeat, LengthUnits} from "../defines.js";
-import {FilterIntType} from "../utils/FilterConsts.js";
+import {FilterIntType, FilterOperationType} from "../utils/FilterConsts.js";
 import {Features} from "../Features.js";
 import {Renderer} from "../PotreeRenderer.js";
 import {Utils} from "../utils.js";
@@ -2757,9 +2757,10 @@ export class Viewer extends EventDispatcher {
 			}
 
 			//////////////
-			//RENDER FILTERs
+			//RENDER FILTERs are logical filters but with textures
+			//float values are used here to create the texture array if required,
 			for (let filt of mixedFilters) {
-				if (filt && (filt.intType === FilterIntType.RENDER)) {
+				if (filt && (filt.intType === FilterIntType.LOGICAL && filt.operator === FilterOperationType.CAPSULE_DISTANCE)) {
 					if (!lineDistanceRenderers.includes(filt)) {
 						lineDistanceRenderers.push(filt);
 					}
@@ -2885,7 +2886,8 @@ export class Viewer extends EventDispatcher {
 
 				////////////////// setting data for renderer
 
-				pointcloud.material.setLineDistanceRenderers(lineDistanceRenderers);//has to set its own data
+				//this should set tht texture data only
+				pointcloud.material.setLineDistanceRenderers(lineDistanceRenderers);//has to set its own data as texture, so
 
 
 			}

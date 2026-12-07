@@ -96,6 +96,11 @@ uniform float uOrthoHeight;
 
 
 #define FILTER_LOGIC 10
+
+#define FILTER_RENDER 11//added to migrate colorize as well
+
+
+
 #define FILTER_NONE 255
 
 #define CLIPTASK_NONE 0
@@ -145,6 +150,7 @@ uniform float uOrthoHeight;
 
 #define OP_COLORIZE 100// sets global color and returns true
 #define OP_DISTANCE_MAP 101// sets global color and returns true, applies for box volumes as they have the line info.
+#define OP_CAPSULE_DISTANCE 102// perform and OP_DISTANCE_MAP like behavior for capsule volumes
 
 #define OP_STOP 254
 #define OP_ALL 255
@@ -256,6 +262,19 @@ uniform int uMixedFilters[mixed_filters];		// list of filters encoded with indic
 #if defined(visible_classes) && visible_classes > 0 // an array of visible classes 0 or 1
 uniform int uVisibleClasses[visible_classes];
 
+#endif
+
+#if defined(num_line_distance_filters) && num_line_distance_filters > 0
+uniform sampler2D uLineDistanceTexture; // R32F DataTexture holding packed float arrays (ranges, colors, line vertices)
+uniform int uLineDistanceTexWidth;
+uniform int uLineDistanceRenderersCount;
+// uniform int uLineDistanceRenderers[num_line_distance_filters * 4]; // [operator, numVertices, floatOffset, numRanges]
+
+float fetchLineDistanceFloat(int idx) {
+	int x = idx % uLineDistanceTexWidth;
+	int y = idx / uLineDistanceTexWidth;
+	return texelFetch(uLineDistanceTexture, ivec2(x, y), 0).r;
+}
 #endif
 
 uniform float size;
@@ -1521,7 +1540,56 @@ float lineSegmentDistance(vec3 point, vec3 lineStart, vec3 lineEnd) {
 	return distance(point, closestPoint);
 }
 
+/** Computes the Capsule Distance (minimum distance from a 3D point to a polyline of n vertices / n - 1 segments)
+ * stored as packed xyz floats in uLineDistanceTexture starting at startIndex for numFloats floats.
+ * Reuses globals minLineDistance and currentLineDistance.
+ */
+float capsuleDistance(vec3 point, int startIndex, int numVertices) {
+#if defined(num_line_distance_filters) && num_line_distance_filters > 0
+	// int numVertices = numFloats / 3;
+	if(numVertices < 1) {
+		return minLineDistance;
+	}
 
+	vec3 segStart = vec3(
+		fetchLineDistanceFloat(startIndex),
+		fetchLineDistanceFloat(startIndex + 1),
+		fetchLineDistanceFloat(startIndex + 2)
+	);
+
+	if(numVertices == 1) {
+		currentLineDistance = distance(point, segStart);
+		minLineDistance = min(minLineDistance, currentLineDistance);
+		return minLineDistance;
+	}
+
+	for(int i = 1; i < numVertices; i++) {
+		int vIdx = startIndex + i * 3;
+		vec3 segEnd = vec3(
+			fetchLineDistanceFloat(vIdx),
+			fetchLineDistanceFloat(vIdx + 1),
+			fetchLineDistanceFloat(vIdx + 2)
+		);
+		currentLineDistance = lineSegmentDistance(point, segStart, segEnd);
+		minLineDistance = min(minLineDistance, currentLineDistance);
+		segStart = segEnd;
+	}
+#endif
+	return minLineDistance;
+}
+
+float capsuleDistance(int startIndex, int numFloats) {
+	vec3 worldPos = (modelMatrix * vec4(position, 1.0f)).xyz;
+	return capsuleDistance(worldPos, startIndex, numFloats);
+}
+
+
+
+// bool doColorize(int operator, int attributeIdx, float attributeValue, float compareValue, int startIndex, int endIndex) {
+	//have to check if i am inside
+	// olderColor = assignedColor;
+
+// }
 
 
 
@@ -1536,162 +1604,99 @@ bool doLogicalEval(int operator, int attributeIdx, float attributeValue, float c
 	bool result = false;
 #if defined(num_float_values) && num_float_values > 0
 
- if(operator == OP_COLORIZE) {
-
-		//have to check if i am inside
-		// olderColor = assignedColor;
-		assignedColor = vec3(uFloatFilterValues[startIndex], uFloatFilterValues[startIndex + 1], uFloatFilterValues[startIndex + 2]);
-
-		colorize = true;
-		highlight = false;//may not be required
-
-		result = true;
-
-		//have to store the last
-
-		#if defined(visible_classes) && visible_classes > 0
-		//  //takes as classification value
-		lastClassification = currentClassification;
-		currentClassification = attributeIdx;
-		// isVisible = uVisibleClasses[attributeIdx];// == 0 ? 0 :1;
-		// // isVisibleClassification=true;
-		#endif
-		//clipTask= CLIPTASK_COLORIZE;
-
-	} else
-
-	if(operator == OP_DISTANCE_MAP) {//performs a discrete coloring starting from the min distance to the max distance at equal spaces, using the number of colors provided
-
-		//have to check if i am inside
-		// olderColor = assignedColor;
+	switch(operator) {
 
 
-		//have to scale the colors between the min and max distance, i.e. first color
+		//removed non logical operators and moved outside
 
 
-		float minDistance = uFloatFilterValues[startIndex];
-		float maxDistance = uFloatFilterValues[startIndex + 1];
-		if(minDistance <= minLineDistance && minLineDistance <= maxDistance) {
-			float numSlots = float(attributeIdx); // attributeIdx is the number of slots in color range
-			float slotWidth = (maxDistance - minDistance) / numSlots;
-			int slotIdx = clamp(int((minLineDistance - minDistance) / slotWidth), 0, int(numSlots) - 1);
-
-			// get the color for this slot from the predefined array
-			assignedColor = vec3(
-				uFloatFilterValues[startIndex + 2 + slotIdx * 3],
-				uFloatFilterValues[startIndex + 2 + slotIdx * 3 + 1],
-				uFloatFilterValues[startIndex + 2 + slotIdx * 3 + 2]
-			);
-			result = true;
-			colorize = true;
-			highlight = false;
-		} else {
+		case OP_EQUALS_CONST:
+			result = attributeValue == uFloatFilterValues[startIndex];
+			break;
+		case OP_EQUALS_ATTRIBUTE:
+			result = attributeValue == attributeValue;
+			break;
+		case OP_LESS_THAN_CONST:
+			result = attributeValue < uFloatFilterValues[startIndex];
+			break;
+		case OP_LESS_THAN_ATTRIBUTE:
+			result = attributeValue < attributeValue;
+			break;
+		case OP_LESS_THAN_EQ_CONST:
+			result = attributeValue <= uFloatFilterValues[startIndex];
+			break;
+		case OP_LESS_THAN_EQ_ATTRIBUTE:
+			result = attributeValue <= attributeValue;
+			break;
+		case OP_GREATER_THAN_CONST:
+			result = attributeValue > uFloatFilterValues[startIndex];
+			break;
+		case OP_GREATER_THAN_ATTRIBUTE:
+			result = attributeValue > attributeValue;
+			break;
+		case OP_GREATER_THAN_EQ_CONST:
+			result = attributeValue >= uFloatFilterValues[startIndex];
+			break;
+		case OP_GREATER_THAN_EQ_ATTRIBUTE:
+			result = attributeValue >= attributeValue;
+			break;
+		case OP_DISTINCT_CONST:
+			result = attributeValue != uFloatFilterValues[startIndex];
+			break;
+		case OP_DISTINCT_ATTRIBUTE:
+			result = attributeValue != compareValue; // todo fix it
+			break;
+		case OP_RANGE_INCINC:
+			// requires indices, keep to float
+			result = (uFloatFilterValues[startIndex] <= attributeValue) && attributeValue <= uFloatFilterValues[endIndex];
+			break;
+		case OP_RANGE_INCEXC:
+			result = (uFloatFilterValues[startIndex] <= attributeValue) && attributeValue < uFloatFilterValues[endIndex];
+			break;
+		case OP_RANGE_EXCINC:
+			result = (uFloatFilterValues[startIndex] < attributeValue) && attributeValue <= uFloatFilterValues[endIndex];
+			break;
+		case OP_RANGE_EXCEXC:
+			result = (uFloatFilterValues[startIndex] < attributeValue) && attributeValue < uFloatFilterValues[endIndex];
+			break;
+		case OP_IN: {
 			result = false;
+			for(int i = startIndex; i <= endIndex; i++) {
+				if(attributeValue == uFloatFilterValues[i]) {
+					result = true;
+					break;
+				}
+			}
+			break;
+		}
+		case OP_OUT: { // not
+			result = true;
+			for(int i = startIndex; i <= endIndex; i++) {
+				if(attributeValue == uFloatFilterValues[i]) {
+					result = false;
+					break;
+				}
+			}
+			break;
+		}
+		case OP_OUTSIDE_RANGE_INCINC: // not working
+			result = attributeValue <= uFloatFilterValues[startIndex] || attributeValue >= uFloatFilterValues[endIndex];
+			break;
+		case OP_OUTSIDE_RANGE_INCEXC: // not working
+			result = attributeValue <= uFloatFilterValues[startIndex] || attributeValue > uFloatFilterValues[endIndex];
+			break;
+		case OP_OUTSIDE_RANGE_EXCINC: // not working
+			result = attributeValue < uFloatFilterValues[startIndex] || attributeValue >= uFloatFilterValues[endIndex];
+			break;
+		case OP_OUTSIDE_RANGE_EXCEXC: // not working
+			result = attributeValue <= uFloatFilterValues[startIndex] || attributeValue >= uFloatFilterValues[endIndex];
+			break;
+		default: // for debug
+			result = true; // was inside, keep inside for debug
+			assignedColor = vec3(1.0, 1.0, 0.0);
 			colorize = true;
 			highlight = false;
-		}
-
-
-		//as this is not assigned to classification, skip it so it stays at -1
-
-
-
-		//clipTask= CLIPTASK_COLORIZE;
-
-	}
-
-	else if(operator == OP_EQUALS_CONST) {
-		result = attributeValue == uFloatFilterValues[startIndex];
-	} else if(operator == OP_EQUALS_ATTRIBUTE) {
-		result = attributeValue == attributeValue;
-	} else if(operator == OP_LESS_THAN_CONST) {
-		result = attributeValue < uFloatFilterValues[startIndex];
-	} else if(operator == OP_LESS_THAN_ATTRIBUTE) {
-		result = attributeValue < attributeValue;
-	} else if(operator == OP_LESS_THAN_EQ_CONST) {
-		result = attributeValue <= uFloatFilterValues[startIndex];
-	} else if(operator == OP_LESS_THAN_EQ_ATTRIBUTE) {
-		result = attributeValue <= attributeValue;
-	} else if(operator == OP_GREATER_THAN_CONST) {
-		result = attributeValue > uFloatFilterValues[startIndex];
-	} else if(operator == OP_GREATER_THAN_ATTRIBUTE) {
-		result = attributeValue > attributeValue;
-	} else if(operator == OP_GREATER_THAN_EQ_CONST) {
-		result = attributeValue >= uFloatFilterValues[startIndex];
-	} else if(operator == OP_GREATER_THAN_EQ_ATTRIBUTE) {
-		result = attributeValue >= attributeValue;
-	} else if(operator == OP_DISTINCT_CONST) {
-		result = attributeValue != uFloatFilterValues[startIndex];
-	} else if(operator == OP_DISTINCT_ATTRIBUTE) {
-		result = attributeValue != compareValue; // todo fix it
-	} else if(operator == OP_RANGE_INCINC) {
-		// requires indices, keep to float
-		result = (uFloatFilterValues[startIndex] <= attributeValue) && attributeValue <= uFloatFilterValues[endIndex];
-	}
-	////////////////////////////////////////////////////
-
-	else if(operator == OP_RANGE_INCEXC) {
-		result = (uFloatFilterValues[startIndex] <= attributeValue) && attributeValue < uFloatFilterValues[endIndex];
-	}
-	////////////////////////////////////////////////////
-
-	else if(operator == OP_RANGE_EXCINC) {
-		result = (uFloatFilterValues[startIndex] < attributeValue) && attributeValue <= uFloatFilterValues[endIndex];
-	}
-	////////////////////////////////////////////////////
-
-	else if(operator == OP_RANGE_EXCEXC) {
-		result = (uFloatFilterValues[startIndex] < attributeValue) && attributeValue < uFloatFilterValues[endIndex];
-	}
-
-	////////////////////////////////////////////////////
-
-	else if(operator == OP_IN) {
-		result = false;
-		for(int i = startIndex; i <= endIndex; i++) {
-			if(attributeValue == uFloatFilterValues[i]) {
-				result = true;
-				i = endIndex;
-				//break;
-			}
-		}
-	}
-	////////////////////////////////////////////////////
-	else if(operator == OP_OUT) // not
-	{
-		result = true;
-		for(int i = startIndex; i <= endIndex; i++) {
-			if(attributeValue == uFloatFilterValues[i]) {
-				result = false;
-				i = endIndex;
-				//break;
-			}
-		}
-	}
-	///////////////////////////////////////////////////
-	else if(operator == OP_OUTSIDE_RANGE_INCINC) // not working
-	{
-		result = attributeValue <= uFloatFilterValues[startIndex] || attributeValue >= uFloatFilterValues[endIndex];
-	}
-	///////////////////////////////////////////////////
-	else if(operator == OP_OUTSIDE_RANGE_INCEXC) // not working
-	{
-		result = attributeValue <= uFloatFilterValues[startIndex] || attributeValue > uFloatFilterValues[endIndex];
-
-	} ///////////////////////////////////////////////////
-	else if(operator == OP_OUTSIDE_RANGE_EXCINC) // not working
-	{
-		result = attributeValue < uFloatFilterValues[startIndex] || attributeValue >= uFloatFilterValues[endIndex];
-
-	} ///////////////////////////////////////////////////
-	else if(operator == OP_OUTSIDE_RANGE_EXCEXC) // not working
-	{
-		result = attributeValue <= uFloatFilterValues[startIndex] || attributeValue >= uFloatFilterValues[endIndex];
-	}else{//for debug
-		result=true;//was inside, keep inside for debug
-		assignedColor = vec3(1.0,1.0,0.0);
-		colorize = true;
-		highlight = false;
+			break;
 	}
 
 #endif
@@ -2033,6 +2038,8 @@ void doClipping(bool inside) {
 
 }
 
+
+
 bool checkInsideCluster() {
 	bool isInside = true;
 #if defined(num_clusteredpointsegments) && num_clusteredpointsegments > 0
@@ -2151,25 +2158,55 @@ bool doFiltering(bool isInside) {
 
 			// float current_value = aExtra; // move this attribute
 
-			#if defined(num_clipboxes) && num_clipboxes > 0
+
+			// #if defined(num_clipboxes) && num_clipboxes > 0
+			// {
+			// 	// pre-pass: global min distance to every line box containing the point
+			// 	int preBoxIdx = 0;
+			// 	minLineDistance = 1e20;
+			// 	for(int j = 0; j < mixed_filters; j++) {
+			// 		int ft = uMixedFilters[j];
+			// 		if(ft == FILTER_BOXVOLUME) {
+			// 			preBoxIdx++;
+			// 		} else if(ft == FILTER_LINEBOXVOLUME) {
+			// 			if(pointInClipBox(clipBoxes[preBoxIdx], position)) {
+			// 				BoxLineCoords c = extractBoxLineCoords(clipBoxes[preBoxIdx]);
+			// 				minLineDistance = min(minLineDistance, lineSegmentDistance(worldPosition.xyz, c.lineStart, c.lineEnd));
+			// 			}
+			// 			preBoxIdx++;
+			// 		}
+			// 	}
+			// }
+			// #endif
+
+			//means, i need to compute the capsule distance for all lines, in the shape of texture
+			//by bvrute force, i hace to iterate trough all filters of capsule distance
+			#if defined(num_line_distance_filters) && num_line_distance_filters > 0
 			{
 				// pre-pass: global min distance to every line box containing the point
-				int preBoxIdx = 0;
+				int preLineIdx = 0;
 				minLineDistance = 1e20;
-				for(int j = 0; j < mixed_filters; j++) {
+				for(int j = 0; j < mixed_filters; j++5) {
 					int ft = uMixedFilters[j];
-					if(ft == FILTER_BOXVOLUME) {
-						preBoxIdx++;
-					} else if(ft == FILTER_LINEBOXVOLUME) {
-						if(pointInClipBox(clipBoxes[preBoxIdx], position)) {
-							BoxLineCoords c = extractBoxLineCoords(clipBoxes[preBoxIdx]);
-							minLineDistance = min(minLineDistance, lineSegmentDistance(worldPosition.xyz, c.lineStart, c.lineEnd));
-						}
-						preBoxIdx++;
+					if(ft == OP_CAPSULE_DISTANCE) {
+							//extract all lines for this filter and compute
+
+						int numVertices=uMixedFilters[j+1];
+
+						int numColors=uMixedFilters[j+3];
+						int dataType=uMixedFilters[j+4];
+
+						int dataOffset =uMixedFilters[j+5] + numColors*5 ;//twice the distances , three times the colors
+						capsuleDistance(worldPosition.xyz,
+										uLineDistanceRenderers[dataOffset],
+										numVertices
+										);
+
 					}
 				}
 			}
 			#endif
+
 
 			for(int i = 0; i < mixed_filters; i++) {
 				bool isIn = true;
@@ -2177,10 +2214,11 @@ bool doFiltering(bool isInside) {
 				// each entry in the filter list points to a filter type or an stop value
 				int filterType = uMixedFilters[i];
 
-				///////////////////////////////////////////////////////////////
-				//point in clip sphere
-				#if defined(num_clipspheres) && num_clipspheres > 0
-					if(filterType == FILTER_SPHEREVOLUME) {
+				switch(filterType) {
+					///////////////////////////////////////////////////////////////
+					// point in clip sphere
+					#if defined(num_clipspheres) && num_clipspheres > 0
+					case FILTER_SPHEREVOLUME: {
 						// check if point is inside sphere volume
 						float localDist = 0.0f;
 						isIn = pointInClipSphere(uClipSpheres[sphereFilterIndex], position, localDist);
@@ -2194,13 +2232,14 @@ bool doFiltering(bool isInside) {
 							// assignedColor = vec3(boxColors[boxFilterIndex].x, boxColors[boxFilterIndex].y, boxColors[boxFilterIndex].z);
 						}
 						sphereFilterIndex++;
-
-						continue;
+						break;
 					}
-				#endif
+					#endif
 
-			    #if defined(num_clipTetrahedralBoxes) && num_clipTetrahedralBoxes > 0
-					if(filterType == FILTER_TETRAHEDRALBOXVOLUME) {
+					///////////////////////////////////////////////////////////////
+					// point in tetrahedral box volume
+					#if defined(num_clipTetrahedralBoxes) && num_clipTetrahedralBoxes > 0
+					case FILTER_TETRAHEDRALBOXVOLUME: {
 						int count = 1;
 						#if defined(max_clip_tet_volumes) && max_clip_tet_volumes > 0
 						if(tetVolumeFilterIndex < max_clip_tet_volumes && uClipTetVolumeBoxCounts[tetVolumeFilterIndex] > 0) {
@@ -2223,16 +2262,15 @@ bool doFiltering(bool isInside) {
 						}
 						tetboxFilterIndex += count;
 						tetVolumeFilterIndex++;
-						continue;
+						break;
 					}
-				#endif
+					#endif
 
-
-				///////////////////////////////////////////////////////////////
-				//point in clip box
-				#if defined(num_clipboxes) && num_clipboxes > 0
-					if(filterType == FILTER_BOXVOLUME) {
-						// check if point ins inside box
+					///////////////////////////////////////////////////////////////
+					// point in clip box & boxlinevolume
+					#if defined(num_clipboxes) && num_clipboxes > 0
+					case FILTER_BOXVOLUME: {
+						// check if point is inside box
 						isIn = pointInClipBox(clipBoxes[boxFilterIndex], position);
 						currentFilterChainValue = currentFilterChainValue && isIn;
 						stopped = false;
@@ -2241,35 +2279,26 @@ bool doFiltering(bool isInside) {
 							assignedColor = vec3(boxColors[boxFilterIndex].x, boxColors[boxFilterIndex].y, boxColors[boxFilterIndex].z);
 						}
 						boxFilterIndex++;
-
-						continue; // continue to next
+						break;
 					}
-				#endif
-				////////////////////////////////////////////////////////////////
-				///  code for boxlinevolume
-				/// a point in clip is the same but a distance function is computed and used to render on a scale
-				////////////////////////////////////////////////////////////////
-				#if defined(num_clipboxes) && num_clipboxes > 0
-					if(filterType == FILTER_LINEBOXVOLUME) {
-						// check if point ins inside box
+					case FILTER_LINEBOXVOLUME: {
+						// a point in clip is the same but a distance function is computed and used to render on a scale
 						isIn = pointInClipBox(clipBoxes[boxFilterIndex], position);//same check
 						currentFilterChainValue = currentFilterChainValue && isIn;
 						stopped = false;
 
 						if(isIn) {
-							assignedColor = vec3(1.0,1.0,1.0);//box color
+							assignedColor = vec3(1.0, 1.0, 1.0);//box color
 						}
 						boxFilterIndex++;
-
-						continue; // continue to next
+						break;
 					}
-				#endif
-				////////////////////////////////////////////////////////////////
-				//clip polygon volume
-				////////////////////////////////////////////////////////////////
-				#if defined(num_clippolygons) && num_clippolygons > 0
-					// if(filterType == FILTER_POLYGONVOLUME || filterType == FILTER_POLYGON) {
-					if( filterType == FILTER_POLYGON) {
+					#endif
+
+					////////////////////////////////////////////////////////////////
+					// clip polygon volume
+					#if defined(num_clippolygons) && num_clippolygons > 0
+					case FILTER_POLYGON: {
 						isIn = pointInClipPolygon(position, polygonFilterIndex);
 						currentFilterChainValue = currentFilterChainValue && isIn;
 						stopped = false;
@@ -2281,76 +2310,199 @@ bool doFiltering(bool isInside) {
 						}
 
 						polygonFilterIndex++;
-
-						continue; // continue to next
+						break;
 					}
-				#endif
+					#endif
 
-				////////////////////////////////////////////////////////////////////
-				// logical filters
-				////////////////////////////////////////////////////////////////////
-				#if defined(num_logical_filters) && num_logical_filters > 0
-				if(filterType == FILTER_LOGIC) {
+					////////////////////////////////////////////////////////////////////
+					// logical filters
+					#if defined(num_logical_filters) && num_logical_filters > 0
+					case FILTER_LOGIC: {
+						int currentOperator = uFilterList[logicFilterIndex];
+						int attribIdx = uFilterList[logicFilterIndex + 1];
+						int index1 = uFilterList[logicFilterIndex + 2];
+						int index2 = uFilterList[logicFilterIndex + 3];
+						int listType = uFilterList[logicFilterIndex + 4];
+						logicFilterIndex += 5;
 
-					int currentOperator = uFilterList[logicFilterIndex];
-					int attribIdx = uFilterList[logicFilterIndex + 1];
-					int index1 = uFilterList[logicFilterIndex + 2];
-					int index2 = uFilterList[logicFilterIndex + 3];
-					int listType = uFilterList[logicFilterIndex + 4];
-					logicFilterIndex += 5;
-
-					float currAttVal = 0.0f;
-					if(attribIdx == -3) {
-						currAttVal = worldPosition.z;
-					} else if(attribIdx == -2) {
-						currAttVal = worldPosition.y;
-					} else if(attribIdx == -1) {
-						currAttVal = worldPosition.x;
-					} else {
-						currAttVal = filterPackedAttributes[attribIdx];// testing with position.z
-					}
-
-					//////////// STOP
-					if(currentOperator == OP_STOP) {
-						// stop value, means end of the filter list and final color set
-						if(i == 0) {
-							// if is the first filter, just return the false value
-							currentFilterChainValue = false; // return true or false, depending on the filters applied
+						float currAttVal = 0.0f;
+						switch(attribIdx) {
+							case -3:
+								currAttVal = worldPosition.z;
+								break;
+							case -2:
+								currAttVal = worldPosition.y;
+								break;
+							case -1:
+								currAttVal = worldPosition.x;
+								break;
+							default:
+								currAttVal = filterPackedAttributes[attribIdx];// testing with position.z
+								break;
 						}
 
-						if(currentFilterChainValue && !stopped) {//if point passed current chain
-							olderColor = assignedColor;
-							lastClassification = currentClassification;
-							globalValue = globalValue || true;
-						} else {
-							assignedColor = olderColor;//current block failed and must return to older color if any, but better
-							currentClassification = lastClassification;
+						//////////// STOP / logical operator dispatch
+						switch(currentOperator) {
+							case OP_STOP: {
+								// stop value, means end of the filter list and final color set
+								if(i == 0) {
+									// if is the first filter, just return the false value
+									currentFilterChainValue = false; // return true or false, depending on the filters applied
+								}
+
+								if(currentFilterChainValue && !stopped) {//if point passed current chain
+									olderColor = assignedColor;
+									lastClassification = currentClassification;
+									globalValue = globalValue || true;
+								} else {
+									assignedColor = olderColor;//current block failed and must return to older color if any, but better
+									currentClassification = lastClassification;
+								}
+
+								currentFilterChainValue = true; // reset for next filter
+								stopped = true;
+								break;
+							}
+
+							case OP_COLORIZE: {
+								int startIndex=uFloatFilterValues[index1];
+								//the other indices are not used,
+
+								assignedColor = vec3(uFloatFilterValues[startIndex], uFloatFilterValues[startIndex + 1], uFloatFilterValues[startIndex + 2]);
+								colorize = true;
+								highlight = false;//may not be required
+
+								//have to store the last
+
+								#if defined(visible_classes) && visible_classes > 0
+								//  //takes as classification value
+								lastClassification = currentClassification;
+								currentClassification = attributeIdx;
+								// isVisible = uVisibleClasses[attributeIdx];// == 0 ? 0 :1;
+								// // isVisibleClassification=true;
+								#endif
+
+								isIn=true;
+								}
+
+							case OP_CAPSULE_DISTANCE: {
+
+								//as it is, i have know the distance to the line
+								//and asign the color based on the distance and
+
+								//filter holds as
+								//[operator,
+								//num vertices,  index 1
+								//data offset,   index2
+								//num_colors,distances, index3
+								//list_type ]
+
+								int numVertices = attributeIdx;
+								int dataOffset = index1;
+								int numColors = index2;
+
+								int listType = index3;//this is meant to be 2 and is not really in use
+
+								//distance should be already computed in minLineDistance
+
+
+
+
+								for(int i=0; i < numColors*2; i+=2){
+									float minDistance = fetchLineDistanceFloat(dataOffset + i 	);
+									float maxDistance = fetchLineDistanceFloat(dataOffset + i +1);
+
+									if(minLineDistance <maxDistance &&  minLineDistance >= minLineDistance){
+										assignedColor = vec3(
+											fetchLineDistanceFloat[dataOffset+ numColors *2 + i ],
+											fetchLineDistanceFloat[dataOffset+ numColors *2 + i +1],
+											fetchLineDistanceFloat[dataOffset+ numColors *2 + i +2]
+										);
+
+										result = true;
+										colorize = true;
+										highlight = false;
+
+										break;
+									}
+								}
+
+									result = false;
+									colorize = true;
+									highlight = false;
+									break;
+
+								}
+								//as this is not assigned to classification, skip it so it stays at -1
+								//clipTask= CLIPTASK_COLORIZE;
+
+
+							case OP_CAPSULE_DISTANCE:{
+								isIn = isPointInCapsuleDistance(uClipCapsules[capsuleFilterIndex], position);
+								currentFilterChainValue = currentFilterChainValue && isIn;
+								stopped = false;
+								break;
+							}
+							//not in use really as requires chainedboxes and is odd
+							// case OP_DISTANCE_MAP: {
+							// 	//performs a discrete coloring starting from the min distance to the max distance at equal spaces, using the number of colors provided
+							// 	//have to check if i am inside
+							// 	// olderColor = assignedColor;
+							// 	//have to scale the colors between the min and max distance, i.e. first color
+							// 	float minDistance = uFloatFilterValues[startIndex];
+							// 	float maxDistance = uFloatFilterValues[startIndex + 1];
+							// 	if(minDistance <= minLineDistance && minLineDistance <= maxDistance) {
+							// 		float numSlots = float(attributeIdx); // attributeIdx is the number of slots in color range
+							// 		float slotWidth = (maxDistance - minDistance) / numSlots;
+							// 		int slotIdx = clamp(int((minLineDistance - minDistance) / slotWidth), 0, int(numSlots) - 1);
+
+							// 		// get the color for this slot from the predefined array
+							// 		assignedColor = vec3(
+							// 			uFloatFilterValues[startIndex + 2 + slotIdx * 3],
+							// 			uFloatFilterValues[startIndex + 2 + slotIdx * 3 + 1],
+							// 			uFloatFilterValues[startIndex + 2 + slotIdx * 3 + 2]
+							// 		);
+							// 		result = true;
+							// 		colorize = true;
+							// 		highlight = false;
+							// 	} else {
+							// 		result = false;
+							// 		colorize = true;
+							// 		highlight = false;
+							// 	}
+							// 	//as this is not assigned to classification, skip it so it stays at -1
+							// 	//clipTask= CLIPTASK_COLORIZE;
+							// 	break;
+							// }
+
+
+							default: {
+								/////////////logical
+								#if defined(num_float_values) && num_float_values > 0
+								isIn = doLogicalEval(currentOperator, attribIdx, currAttVal, uFloatFilterValues[index1], index1, index2); // do not increase the float index
+
+								currentFilterChainValue = currentFilterChainValue && isIn;
+								stopped = false;
+								#endif
+
+								if(isIn) {//change color based on object color
+									highlight = false;
+								}
+								break;
+							}
 						}
-
-						currentFilterChainValue = true;						 // reset for next filter
-						stopped = true;
-						continue; // continue to next
-
-					} else {
-						/////////////logical
-						#if defined(num_float_values) && num_float_values > 0
-						isIn = doLogicalEval(currentOperator, attribIdx, currAttVal, uFloatFilterValues[index1], index1, index2); // do not increase the float index
-
-						currentFilterChainValue = currentFilterChainValue && isIn;
-						stopped = false;
-
-						#endif
-
-						if(isIn) {//change color based on object color
-							highlight = false;
-						}
-
-						continue;
-
+						break;
 					}
+					#endif
 
+					///////// adding the new type RENDERING
+					case FILTER_RENDER:
+					default:
+						break;
 				}
-				#endif  //end of logical filters section
+
+
+
 
 			} //finish for loop
 
@@ -2377,6 +2529,10 @@ bool doFiltering(bool isInside) {
 
 	return globalValue; // return the global value, true or false, depending on the filters applied
 }
+
+
+//i can make a doRendering(); so only those within a class are rendered
+
 
 //
 // ##     ##    ###    #### ##    ##
@@ -2427,18 +2583,18 @@ void main() {
 	// 	gl_Position = vec4(10.0, 10.0, 10.0, 1.0);
 	// }
 
-#if defined hq_depth_pass
-	float originalDepth = gl_Position.w;
-	float adjustedDepth = originalDepth + 2.0f * vRadius;
-	float adjust = adjustedDepth / originalDepth;
+	#if defined hq_depth_pass
+		float originalDepth = gl_Position.w;
+		float adjustedDepth = originalDepth + 2.0f * vRadius;
+		float adjust = adjustedDepth / originalDepth;
 
-	mvPosition.xyz = mvPosition.xyz * adjust;
-	gl_Position = projectionMatrix * mvPosition;
-#endif
+		mvPosition.xyz = mvPosition.xyz * adjust;
+		gl_Position = projectionMatrix * mvPosition;
+	#endif
 
 	bool isInside = true;
 
-#if defined(num_clusteredpointsegments) && num_clusteredpointsegments > 0
+	#if defined(num_clusteredpointsegments) && num_clusteredpointsegments > 0
 	// isInside =
 	checkInsideCluster();//not accounted for the inside, t hat comes from filtering, t his only sets active
 	#endif
@@ -2448,20 +2604,23 @@ void main() {
 	isInside = doFiltering(isInside); // position is in world space, so pass it as parameter
 
 		#if defined(visible_classes) && visible_classes > 0
-	if(isInside && currentClassification > -1) {
-		isVisible = uVisibleClasses[currentClassification];// == 0 ? 0 :1;
-	}
+			if(isInside && currentClassification > -1) {
+				isVisible = uVisibleClasses[currentClassification];// == 0 ? 0 :1;
+			}
 
 	//adding a custom case for not rendering based on class colors but using Logical Filters
-	if(isInside ) {
-		isVisible = 1;// == 0 ? 0 :1;
-	}
+			if(isInside 		) {
+				isVisible = 1;// == 0 ?		 0 :1;
+			}
 
 
 		#endif
 
-	// if(res) {vColor = vec3(1.0f, 1.0f, 0.0f); // yellow highlight on selection
-	// }
+		// #if defined(num_line_distance_filters) && num_line_distance_filters > 0
+
+		// 		doRendering(isInside);
+		// #endif
+
 	#endif
 
 	// CLIPPING

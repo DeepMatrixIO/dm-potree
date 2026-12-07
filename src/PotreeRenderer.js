@@ -502,12 +502,23 @@ class WebGLTexture {
 		gl.bindTexture(this.target, this.id);
 
 		let level = 0;
-		let internalFormat = paramThreeToGL(gl, texture.format);
+		let srcFormat = paramThreeToGL(gl, texture.format);
 		let width = texture.image.width;
 		let height = texture.image.height;
 		let border = 0;
-		let srcFormat = internalFormat;
 		let srcType = paramThreeToGL(gl, texture.type);
+		let internalFormat = srcFormat;
+		if (srcType === gl.FLOAT) {
+			if (srcFormat === gl.RED) {
+				internalFormat = gl.R32F;
+			} else if (srcFormat === gl.RG) {
+				internalFormat = gl.RG32F;
+			} else if (srcFormat === gl.RGB) {
+				internalFormat = gl.RGB32F;
+			} else if (srcFormat === gl.RGBA) {
+				internalFormat = gl.RGBA32F;
+			}
+		}
 		let data;
 
 		gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, texture.flipY);
@@ -1466,7 +1477,7 @@ export class Renderer {
 				`#define num_clipprofileboxes ${numClipProfileBoxes}`,//profiles being taken out
 
 
-				`#define num_lineDistanceRenderers ${numLinearDistanceFilters}`,//werent they already set?
+				// `#define num_lineDistanceRenderers ${numLinearDistanceFilters}`,//werent they already set?
 
 			];
 			////////////////////////////////////////////////////
@@ -2020,27 +2031,18 @@ export class Renderer {
 
 
 
-			//setting locations for mixed list of filters
-			const lMixedFilters = shader.uniformLocations['uMixedFilters[0]'];//variable location name
-			gl.uniform1iv(lMixedFilters, material.uniforms.uMixedFilters.value);//setting the mixed filters
-
-			const lFilterAttributes = shader.uniformLocations['uFilterAttributes[0]'];//packed attributes per point, indexed
-			gl.uniform1fv(lFilterAttributes, material.uniforms.filterAttributes.value);//attribute index for packed values
-
-			const lFilterList = shader.uniformLocations['uFilterList[0]'];
-			gl.uniform1iv(lFilterList, material.uniforms.uFilterList.value);//setting the filter list
-
-			const lIntegerFilterValues = shader.uniformLocations['uIntegerFilterValues[0]'];
-			gl.uniform1iv(lIntegerFilterValues, material.uniforms.integer_filter_values.value);//setting the integer filter values
-
-			const lFloatFilterValues = shader.uniformLocations['uFloatFilterValues[0]'];
-			gl.uniform1fv(lFloatFilterValues, material.uniforms.float_filter_values.value);//setting the float filter values
-
 			//////////////////////////////////
-			// Adding line distance rendering step
+			// Adding line distance rendering step (R32F texture metadata uniforms; texture bound below)
 			//
-			const lFloatFilterValuesTexture = shader.uniformLocations['uFloatFilterValues[0]'];
-			gl.uniform1fv(lFloatFilterValues, material.uniforms.float_filter_values.value);//setting the float filter values
+			if (material.lineDistanceFilters && material.lineDistanceFilters.length > 0) {
+				// const lLineDistanceRenderers = shader.uniformLocations['uLineDistanceRenderers[0]'];
+
+				// if (lLineDistanceRenderers !== undefined && material.uniforms.lineDistanceRenderers.value.length > 0) {
+				// 	gl.uniform1iv(lLineDistanceRenderers, material.uniforms.lineDistanceRenderers.value);
+				// }
+				// shader.setUniform1i('uLineDistanceRenderersCount', material.uniforms.ulineDistanceRenderersCount.value);
+				shader.setUniform1i('uLineDistanceTexWidth', material.uniforms.uLineDistanceTexWidth.value);
+			}
 
 
 
@@ -2244,6 +2246,14 @@ export class Renderer {
 			gl.activeTexture(gl.TEXTURE0 + currentTextureBindingPoint);
 			gl.bindTexture(matcapTexture.target, matcapTexture.id);
 			currentTextureBindingPoint++;
+
+			let lineDistanceTexture = this.textures.get(material.lineDistanceFiltersTexture);
+			if (lineDistanceTexture) {
+				shader.setUniform1i("uLineDistanceTexture", currentTextureBindingPoint);
+				gl.activeTexture(gl.TEXTURE0 + currentTextureBindingPoint);
+				gl.bindTexture(lineDistanceTexture.target, lineDistanceTexture.id);
+				currentTextureBindingPoint++;
+			}
 
 
 			if (material.snapEnabled === true) {

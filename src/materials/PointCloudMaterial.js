@@ -2,8 +2,8 @@ import {Shaders} from "./shaders/index.js";
 
 import {
 	AdditiveBlending,
-	CanvasTexture, Color, DataTexture, LessEqualDepth, LinearFilter, NearestFilter,
-	NoBlending, RawShaderMaterial, RepeatWrapping, RGBAFormat, TextureLoader
+	CanvasTexture, ClampToEdgeWrapping, Color, DataTexture, FloatType, LessEqualDepth, LinearFilter, NearestFilter,
+	NoBlending, RawShaderMaterial, RedFormat, RepeatWrapping, RGBAFormat, TextureLoader
 } from "three";
 // import * as THREE from 'three';
 
@@ -55,7 +55,24 @@ export class PointCloudMaterial extends RawShaderMaterial {
 		this.clipTetrahedralBoxes = [];
 
 		this.lineDistanceFilters = [];
-		this.lineDistanceFiltersTexture = [];//where all lines colors and ranges are stored
+		// R32F DataTexture storing packed float arrays (ranges, colors, line vertices) for line distance filters
+
+		this.lineDistanceFiltersTexture = new DataTexture(
+			new Float32Array(1),
+			1,
+			1,
+			RedFormat,
+			FloatType
+		);
+		this.lineDistanceFiltersTexture.minFilter = NearestFilter;
+		this.lineDistanceFiltersTexture.magFilter = NearestFilter;
+		this.lineDistanceFiltersTexture.wrapS = ClampToEdgeWrapping;
+		this.lineDistanceFiltersTexture.wrapT = ClampToEdgeWrapping;
+		this.lineDistanceFiltersTexture.generateMipmaps = false;
+		this.lineDistanceFiltersTexture.flipY = false;
+		this.lineDistanceFiltersTexture.unpackAlignment = 1;
+		this.lineDistanceFiltersTexture.needsUpdate = true;
+		this._lineDistanceDataKey = '';
 
 
 		// adding all extra arrays for filtering and custom  rendering order for clips
@@ -183,8 +200,11 @@ export class PointCloudMaterial extends RawShaderMaterial {
 			clipPolygonVP: {type: 'Matrix4fv', value: []},
 
 			//counting the number of distance renderers and the actual filters
-			lineDistanceRenderersCount: {type: 'i', value: 0},//how many line distance rendererers are
-			lineDistanceRenderers: {type: '4fv', value: []},//the actual filters for distance rendering, flatten once
+			uLineDistanceRenderersCount: {type: 'i', value: 0},//how many line distance rendererers are, just to toggle
+			// uLineDistanceRenderers: {type: 'iv', value: []},//per-filter metadata: [operator, numVertices, floatOffset, numRanges]
+
+			uLineDistanceTexture: {type: 't', value: this.lineDistanceFiltersTexture},//R32F float DataTexture
+			uLineDistanceTexWidth: {type: 'i', value: 1},
 
 
 
@@ -721,35 +741,66 @@ export class PointCloudMaterial extends RawShaderMaterial {
 		if (!lineDistanceFilters) {
 			return;
 		}
-		//unsure about this
-		let doUpdate =
-			this.lineDistanceFilters.length !== lineDistanceFilters.length &&
-			(lineDistanceFilters.length === 0 || this.lineDistanceFilters.length === 0);
 
-		//setting uniform count value per boxes, not per tetrahedron
-		this.uniforms.lineDistanceRenderersCount.value = lineDistanceFilters.length;
-		//check if needs to update toggle filter in defines
-		this.lineDistanceFilters = lineDistanceFilters;
-		if (doUpdate) {
-			this.setDefine("num_line_distance_filters", "#define num_line_distance_filters " + this.lineDistanceFilters.length);//logical filter arrays
-			//neeed to update texture size or keep it fixed?
-			// this.lineDistanceFiltersTextureSize = this.updateTextureSize()//is it required?
-			this.updateShaderSource();//only if it has changed size, but may be avoided
+		const activeFilters = lineDistanceFilters.filter(f => f && f.visible !== false);
 
+		const prevCount = this.lineDistanceFilters.length;
+		const doUpdate = prevCount !== activeFilters.length;
+
+		this.uniforms.ulineDistanceRenderersCount.value = activeFilters.length;//js data version of unifirms, HOW mANY
+		this.lineDistanceFilters = activeFilters;
+
+		// Flatten all active filters' float_filter_values into a single R32F DataTexture
+		// and record per-filter metadata: [operator, numVertices, floatOffset, numRanges]
+		const flatFloats = [];//data
+		const meta = [];
+
+		for (let i = 0;i < activeFilters.length;i++) {
+			const filter = activeFilters[i];
+			const floatOffset = flatFloats.length;
+			const vals = filter.float_filter_values || [];
+			for (let j = 0;j < vals.length;j++) {
+				flatFloats.push(vals[j]);
+			}
+
+			const fl = (filter.filterList && filter.filterList.length > 0) ? filter.filterList[0] : null;
+			const operator = fl ? fl[0] : 0;
+			const numVertices = fl ? fl[1] : 0;
+			const numRanges = fl ? fl[3] : 0;
+			meta.push(operator, numVertices, floatOffset, numRanges);
 		}
 
-		//need to flatten all distance mixed filters but also the textures
 
-		lineDistanceFilters.forEach(filter => {
+		//as now is handled as a mixed filter, no new uniform. Actually is only a single filter
+		// this.uniforms.lineDistanceRenderers.value = meta;//actual filter, they should be fewer
 
-			// filter._updateFilter();
-			// console.log("RENDER : ", filter.intType);
+		// Lightweight signature to avoid re-uploading the R32F texture every frame when unchanged
+		const dataKey = `${activeFilters.length}|${flatFloats.length}|${meta.join(',')}|${flatFloats[0] ?? ''}|${flatFloats[flatFloats.length - 1] ?? ''}`;
+		if (dataKey !== this._lineDistanceDataKey) {
+			this._lineDistanceDataKey = dataKey;
 
-		})
+			const maxTexWidth = 2048;
+			const totalFloats = Math.max(1, flatFloats.length);
+			const width = Math.min(totalFloats, maxTexWidth);
+			const height = Math.ceil(totalFloats / width);
+			const texData = new Float32Array(width * height);
+			if (flatFloats.length > 0) {
+				texData.set(flatFloats);
+			}
 
+			this.lineDistanceFiltersTexture.image = {
+				data: texData,
+				width: width,
+				height: height,
+			};
+			this.lineDistanceFiltersTexture.needsUpdate = true;
+			this.uniforms.uLineDistanceTexWidth.value = width;
+		}
 
-
-
+		if (doUpdate) { //this should be enough to trigger code
+			this.setDefine("num_line_distance_filters", "#define num_line_distance_filters " + this.lineDistanceFilters.length);
+			this.updateShaderSource();
+		}
 	}
 
 

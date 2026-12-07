@@ -4,7 +4,7 @@ import {CameraMode} from "../defines.js";
 import {EventDispatcher} from "../EventDispatcher.js";
 import {Utils} from "../utils.js";
 import {PointCloudFilter, PointCloudRenderFilter} from "../utils/Filter.js";
-import {FilterIntType, FilterOperationType, FilterConstListType} from "../utils/FilterConsts.js";
+import {FilterIntType, FilterOperationType, FilterConstListType, FilterRenderOperationType} from "../utils/FilterConsts.js";
 import {PolygonClipVolume} from "../utils/PolygonClipVolume.js";
 import {BoxVolume, SphereVolume} from "../utils/Volume.js";
 import {LineBoxVolume} from "../utils/LineVolume.js";
@@ -359,9 +359,11 @@ export class PScene extends EventDispatcher {
 		let numRanges = floatRanges.length / 2;//should match numColors and order
 		let numVertices = floatLineString.length / 3;
 
-		//the first change  is the  use of RenderFilter class
-		let filter = new PointCloudRenderFilter(
-			FilterOperationType.RENDER,//operator value
+
+		//se sigue manejando el mismo filtro
+		//no
+		let filter = new PointCloudFilter(
+			FilterOperationType.CAPSULE_DISTANCE,//operator value
 			numVertices, //attribute index, not used as color is no attribute here. Set to 0. Can be used to store classification
 			0, //kept offset initially zero
 			numRanges, //same as num Colors

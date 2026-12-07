@@ -1,3 +1,19 @@
+const _reverseLookupCache = new WeakMap();
+
+export function getEnumName(enumClass, value) {
+	let map = _reverseLookupCache.get(enumClass);
+	if (!map) {
+		map = new Map();
+		for (const [key, val] of Object.entries(enumClass)) {
+			if (typeof val === "number") {
+				map.set(val, key);
+			}
+		}
+		_reverseLookupCache.set(enumClass, map);
+	}
+	return map.get(value) ?? null;
+}
+
 export class FilterIntType {
 	static MIXEDFILTER = 0; // All filters have this as well
 
@@ -21,15 +37,26 @@ export class FilterIntType {
 	static LOGICAL = 10; //point cloud volume filter, i.e. a point cloud is used as a filter
 
 	static RENDER = 11; //RENDER POINTS ACCORDING TO DISTANCE TO LINE SEGMENTS
-
 	static NONE = 255; //no filter
+
+	static getName(value) {
+		return getEnumName(this, value);
+	}
 }
+
+
+
+
 
 export class FilterConstListType {
 
 	static INTEGER_LIST = 0;
 	static FLOAT_LIST = 1;
 	static TEXTURE_LIST = 2;
+
+	static getName(value) {
+		return getEnumName(this, value);
+	}
 }
 
 //THE REAL ISSUE IS HOW TO ENCODE LOGIC OPERATIONS BETWEEN FILTERS TO BE APPLICABLE TO A POINTCLOUD
@@ -71,8 +98,7 @@ export class FilterOperationType {
 
 	static COLORIZE = 100;//filter encodes color in float array and sets start index. Color is vec3??? Side effect is to set highlight color
 	static DISTANCE_MAP = 101;//filter encodes color in float array and sets start index. Color is vec3??? Side effect is to set highlight color
-
-	// static CAPSULE_DISTANCE = 102;//render filter encoding number of colors, color ranges,  line vertices
+	static CAPSULE_DISTANCE = 102;//render filter encoding number of colors, color ranges,  line vertices
 
 
 
@@ -80,15 +106,22 @@ export class FilterOperationType {
 	static STOP = 254;
 	static ALL = 255;
 
-
+	static getName(value) {
+		return getEnumName(this, value);
+	}
 
 };
 
+//deprecated
 export class FilterRenderOperationType {
 	static COLORIZE = 100;//filter encodes color in float array and sets start index. Color is vec3??? Side effect is to set highlight color
 	static DISTANCE_MAP = 101;//filter encodes color in float array and sets start index. Color is vec3??? Side effect is to set highlight color
 
 	static CAPSULE_DISTANCE = 102;//render
+
+	static getName(value) {
+		return getEnumName(this, value);
+	}
 }
 
 // export class FilterArrayType {

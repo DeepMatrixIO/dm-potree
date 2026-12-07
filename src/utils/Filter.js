@@ -65,7 +65,10 @@ export class PointCloudFilter {
 			return;
 		}
 
-		if (operator === FilterOperationType.RENDER) {
+		//this is introduced to make it compatible with existing filtering logic
+
+		//the capsule distance will be interpreted in shader code  as choosing distances lines, so they all have to be computed.
+		if (operator === FilterOperationType.CAPSULE_DISTANCE) {
 			//colorize is tied to agiven list of classes and visiblity.
 
 
@@ -89,7 +92,7 @@ export class PointCloudFilter {
 					numColors,
 					list_type,
 				]); //flat value list
-				this.name = "RENDER";
+				this.name = "CAPSULE_DISTANCE";
 
 				this.float_filter_values = float_filter_values;//will be mapped later to textures
 
@@ -307,100 +310,7 @@ export class PointCloudFilter {
 
 
 	getFilterName() {
-
-
-		if (this.operator === FilterOperationType.EQUALS_CONST) {
-			return "EQUALS_CONST";
-		}
-		if (this.operator === FilterOperationType.EQUALS_ATTR) {
-			return "EQUALS_ATTR";
-		}
-		if (this.operator === FilterOperationType.LESS_CONST) {
-			return "LESS_CONST";
-		}
-		if (this.operator === FilterOperationType.LESS_ATTR) {
-			return "LESS_ATTR";
-		}
-		if (this.operator === FilterOperationType.LEQ_CONST) {
-			return "LEQ_CONST";
-		}
-		if (this.operator === FilterOperationType.LEQ_ATTR) {
-			return "LEQ_ATTR";
-		}
-		if (this.operator === FilterOperationType.GREATER_CONST) {
-			return "GREATER_CONST";
-		}
-		if (this.operator === FilterOperationType.GREATER_ATTR) {
-			return "GREATER_ATTR";
-		}
-		if (this.operator === FilterOperationType.GREATEREQ_CONST) {
-			return "GREATEREQ_CONST";
-		}
-		if (this.operator === FilterOperationType.GREATEREQ_ATTR) {
-			return "GREATEREQ_ATTR";
-		}
-		if (this.operator === FilterOperationType.RANGE_INCINC) {
-			return "RANGE_INCINC";
-		}
-		if (this.operator === FilterOperationType.RANGE_EXINC) {
-			return "RANGE_EXINC";
-		}
-		if (this.operator === FilterOperationType.RANGE_INCEX) {
-			return "RANGE_INCEX";
-		}
-		if (this.operator === FilterOperationType.RANGE_EXEX) {
-			return "RANGE_EXEX";
-		}
-		if (this.operator === FilterOperationType.IN) {
-			return "IN";
-		}
-		if (this.operator === FilterOperationType.OUT) {
-			return "OUT";
-		}
-		if (this.operator === FilterOperationType.DISTINCT_CONST) {
-			return "DISTINCT_CONST";
-		}
-		if (this.operator === FilterOperationType.DISTINCT_ATTR) {
-			return "DISTINCT_ATTR";
-		}
-		if (this.operator === FilterOperationType.OUTSIDE_RANGE_INCINC) {
-			return "OUTSIDE_RANGE_INCINC";
-		}
-		if (this.operator === FilterOperationType.OUTSIDE_RANGE_EXINC) {
-			return "OUTSIDE_RANGE_EXINC";
-		}
-		if (this.operator === FilterOperationType.OUTSIDE_RANGE_INCEX) {
-			return "OUTSIDE_RANGE_INCEX";
-		}
-		if (this.operator === FilterOperationType.OUTSIDE_RANGE_EXEX) {
-			return "OUTSIDE_RANGE_EXEX";
-		}
-		if (this.operator === FilterOperationType.AND) {
-			return "AND";
-		}
-		if (this.operator === FilterOperationType.OR) {
-			return "OR";
-		}
-		if (this.operator === FilterOperationType.NOT) {
-			return "NOT";
-		}
-		if (this.operator === FilterOperationType.XOR) {
-			return "XOR";
-		}
-		if (this.operator === FilterOperationType.COLORIZE) {
-			return "COLORIZE";
-		}
-		if (this.operator === FilterOperationType.STOP) {
-			return "STOP";
-		}
-		if (this.operator === FilterOperationType.ALL) {
-			return "ALL";
-		}
-		return "UNKNOWN";
-
-
-
-
+		return FilterOperationType.getName(this.operator) ?? "UNKNOWN";
 	}
 
 
@@ -760,24 +670,43 @@ export class PointCloudRenderFilter {
 	}
 
 
+	getFilterType() {
+		return FilterIntType.getName(this._intType)
+			?? "UNKNOWN";
+	}
+
 	getFilterName() {
+		return FilterRenderOperationType.getName(this.operator)
+			?? FilterOperationType.getName(this.operator)
+			?? "UNKNOWN";
+	}
 
-
-
-		if (this.operator === FilterRenderOperationType.COLORIZE) {
-			return "COLORIZE";
-		}
-		if (this.operator === FilterRenderOperationType.CAPSULE_DISTANCE) {
-			return "CAPSULE_DISTANCE";
-		}
-		if (this.operator === FilterRenderOperationType.DISTANCE_MAP) {
-			return "DISTANCE_MAP";
-		}
-		return "UNKNOWN";
-
+	getFilter() {
+		return [
+			this.operator,
+			this.index1,// number of colors or classes
+			this.index2,//offset
+			this.index3,// number of lines
+			this.integer_filter_values,//offset
+			this.float_filter_values, // data in array form
+			this._intType,
+			this._groupId
+		]
 
 	}
 
+	toString() {
+		return `PCSelectionFilter: ${this.attributeList.join(
+			', '
+		)} | ${this.filterList
+			.map(
+				(f) =>
+					`(${this.attributeList[f[1]]}  ${FilterOperationType[f[0]]} ${f[2] + '=>' + this.integer_filter_values[f[2]]
+					}, ${f[3] == 0 ? 'INTEGER LIST' : 'FLOAT LIST'})`
+			)
+			.join(', ')} INT[${this.integer_filter_values}] FLOAT[${this.float_filter_values
+			}]`;
+	}
 
 	get intType() {
 		return this._intType;
