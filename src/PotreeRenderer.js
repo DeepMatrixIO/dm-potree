@@ -2040,7 +2040,7 @@ export class Renderer {
 				// if (lLineDistanceRenderers !== undefined && material.uniforms.lineDistanceRenderers.value.length > 0) {
 				// 	gl.uniform1iv(lLineDistanceRenderers, material.uniforms.lineDistanceRenderers.value);
 				// }
-				// shader.setUniform1i('uLineDistanceRenderersCount', material.uniforms.ulineDistanceRenderersCount.value);
+				// shader.setUniform1i('uLineDistanceRenderersCount', material.uniforms.uLineDistanceRenderersCount.value);
 				shader.setUniform1i('uLineDistanceTexWidth', material.uniforms.uLineDistanceTexWidth.value);
 			}
 

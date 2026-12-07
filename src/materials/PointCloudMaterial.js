@@ -747,7 +747,7 @@ export class PointCloudMaterial extends RawShaderMaterial {
 		const prevCount = this.lineDistanceFilters.length;
 		const doUpdate = prevCount !== activeFilters.length;
 
-		this.uniforms.ulineDistanceRenderersCount.value = activeFilters.length;//js data version of unifirms, HOW mANY
+		this.uniforms.uLineDistanceRenderersCount.value = activeFilters.length;//js data version of unifirms, HOW mANY
 		this.lineDistanceFilters = activeFilters;
 
 		// Flatten all active filters' float_filter_values into a single R32F DataTexture
