@@ -1545,10 +1545,10 @@ float lineSegmentDistance(vec3 point, vec3 lineStart, vec3 lineEnd) {
  * Reuses globals minLineDistance and currentLineDistance.
  */
 float capsuleDistance(vec3 point, int startIndex, int numVertices) {
+	float localMin = 1e20;
 #if defined(num_line_distance_filters) && num_line_distance_filters > 0
-	// int numVertices = numFloats / 3;
 	if(numVertices < 1) {
-		return minLineDistance;
+		return localMin;
 	}
 
 	vec3 segStart = vec3(
@@ -1559,8 +1559,7 @@ float capsuleDistance(vec3 point, int startIndex, int numVertices) {
 
 	if(numVertices == 1) {
 		currentLineDistance = distance(point, segStart);
-		minLineDistance = min(minLineDistance, currentLineDistance);
-		return minLineDistance;
+		return currentLineDistance;
 	}
 
 	for(int i = 1; i < numVertices; i++) {
@@ -1571,11 +1570,11 @@ float capsuleDistance(vec3 point, int startIndex, int numVertices) {
 			fetchLineDistanceFloat(vIdx + 2)
 		);
 		currentLineDistance = lineSegmentDistance(point, segStart, segEnd);
-		minLineDistance = min(minLineDistance, currentLineDistance);
+		localMin = min(localMin, currentLineDistance);
 		segStart = segEnd;
 	}
 #endif
-	return minLineDistance;
+	return localMin;
 }
 
 float capsuleDistance(int startIndex, int numVertices) {
@@ -2179,26 +2178,9 @@ bool doFiltering(bool isInside) {
 			// }
 			// #endif
 
-			//means, i need to compute the capsule distance for all lines, in the shape of texture
-			//by brute force, i have to iterate through all filters of capsule distance
-			#if defined(num_logical_filters) && num_logical_filters > 0 && defined(num_line_distance_filters) && num_line_distance_filters > 0
-			{
-				// pre-pass: global min distance to every capsule line filter
-				minLineDistance = 1e20;
-				for(int j = 0; j < num_logical_filters * 5; j += 5) {
-					int ft = uFilterList[j];
-					if(ft == OP_CAPSULE_DISTANCE) {
-						// [operator, numVertices, dataOffset, numColors, listType]
-						int numVertices = uFilterList[j + 1];
-						int dataOffset = uFilterList[j + 2];
-						int numColors = uFilterList[j + 3];
-
-						int vertexStart = dataOffset + numColors * 5; // 2*numColors ranges + 3*numColors rgb
-						capsuleDistance(worldPosition.xyz, vertexStart, numVertices);
-					}
-				}
-			}
-			#endif
+			// Reset global minLineDistance before iterating mixed filters; each OP_CAPSULE_DISTANCE
+			// filter computes its own linestring distance and only wins if closer than previous matches.
+			minLineDistance = 1e20;
 
 
 			for(int i = 0; i < mixed_filters; i++) {
@@ -2386,40 +2368,39 @@ bool doFiltering(bool isInside) {
 							#endif
 
 							case OP_CAPSULE_DISTANCE: {
-								//filter holds as
-								//[operator,
-								//num vertices,  index 1
-								//data offset,   index2
-								//num_colors,distances, index3
-								//list_type ]
+								// [operator, numVertices, dataOffset, numColors, listType]
 								#if defined(num_line_distance_filters) && num_line_distance_filters > 0
 								int numVertices = attribIdx;
 								int dataOffset = index1;
 								int numColors = index2;
 
-								//distance should be already computed in minLineDistance
-								isIn = false;
-								colorize = true;
-								highlight = false;
+								int vertexStart = dataOffset + numColors * 5; // 2*numColors ranges + 3*numColors rgb
+								float filterDist = capsuleDistance(worldPosition.xyz, vertexStart, numVertices);
 
-								for(int c = 0; c < numColors; c++) {
-									float minDistance = fetchLineDistanceFloat(dataOffset + c * 2);
-									float maxDistance = fetchLineDistanceFloat(dataOffset + c * 2 + 1);
+								// Only colorize from this filter if its linestring is closer than any previous match
+								if(filterDist < minLineDistance) {
+									for(int c = 0; c < numColors; c++) {
+										float minDistance = fetchLineDistanceFloat(dataOffset + c * 2);
+										float maxDistance = fetchLineDistanceFloat(dataOffset + c * 2 + 1);
 
-									if(minLineDistance < maxDistance && minLineDistance >= minDistance) {
-										int colorOffset = dataOffset + numColors * 2 + c * 3;
-										assignedColor = vec3(
-											fetchLineDistanceFloat(colorOffset),
-											fetchLineDistanceFloat(colorOffset + 1),
-											fetchLineDistanceFloat(colorOffset + 2)
-										);
-
-										isIn = true;
-										break;
+										if(filterDist < maxDistance && filterDist >= minDistance) {
+											int colorOffset = dataOffset + numColors * 2 + c * 3;
+											assignedColor = vec3(
+												fetchLineDistanceFloat(colorOffset),
+												fetchLineDistanceFloat(colorOffset + 1),
+												fetchLineDistanceFloat(colorOffset + 2)
+											);
+											minLineDistance = filterDist;
+											if(currentFilterChainValue) {
+												olderColor = assignedColor;
+												globalValue = true;
+											}
+											colorize = true;
+											highlight = false;
+											break;
+										}
 									}
 								}
-								currentFilterChainValue = currentFilterChainValue && isIn;
-								stopped = false;
 								#endif
 								break;
 							}
