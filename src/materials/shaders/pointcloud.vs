@@ -1578,9 +1578,9 @@ float capsuleDistance(vec3 point, int startIndex, int numVertices) {
 	return minLineDistance;
 }
 
-float capsuleDistance(int startIndex, int numFloats) {
+float capsuleDistance(int startIndex, int numVertices) {
 	vec3 worldPos = (modelMatrix * vec4(position, 1.0f)).xyz;
-	return capsuleDistance(worldPos, startIndex, numFloats);
+	return capsuleDistance(worldPos, startIndex, numVertices);
 }
 
 
@@ -2194,7 +2194,7 @@ bool doFiltering(bool isInside) {
 						int numColors = uFilterList[j + 3];
 
 						int vertexStart = dataOffset + numColors * 5; // 2*numColors ranges + 3*numColors rgb
-						capsuleDistance(worldPosition.xyz, vertexStart, numVertices * 3);
+						capsuleDistance(worldPosition.xyz, vertexStart, numVertices);
 					}
 				}
 			}
@@ -2357,6 +2357,7 @@ bool doFiltering(bool isInside) {
 								break;
 							}
 
+							#if defined(num_float_values) && num_float_values > 0
 							case OP_COLORIZE: {
 								int startIndex = int(uFloatFilterValues[index1]);
 								int attributeIdx=index1;
@@ -2382,6 +2383,7 @@ bool doFiltering(bool isInside) {
 								stopped = false;
 								break;
 							}
+							#endif
 
 							case OP_CAPSULE_DISTANCE: {
 								//filter holds as

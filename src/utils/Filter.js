@@ -967,6 +967,7 @@ export class PointCloudFilterList {
 		// int offsetAttribute = 0; //offset for attribute indices, used to update indices when merging multiple filters
 		let offsetInteger = 0; //offset for integer values, used to update indices when merging multiple filters
 		let offsetFloat = 0; //offset for float values, used to update indices when merging multiple filters
+		let offsetTexture = 0; //offset for R32F texture float values (TEXTURE_LIST filters)
 
 
 
@@ -1020,6 +1021,7 @@ export class PointCloudFilterList {
 			// console.log('AttributeList', attributeList);
 
 
+			let isTextureListFilter = false;
 			for (const filt of filter.filterList) {
 				//apply offsets to indices
 				let attrIndex = filt[1]; //offset is applied earlier
@@ -1036,6 +1038,10 @@ export class PointCloudFilterList {
 					constIndex += offsetFloat;
 					optNumber += offsetFloat;
 					offsetFloat += filter.float_filter_values.length;
+				} else if (listType === FilterConstListType.TEXTURE_LIST) {
+					isTextureListFilter = true;
+					constIndex += offsetTexture;
+					offsetTexture += filter.float_filter_values.length;
 				}
 
 
@@ -1055,7 +1061,9 @@ export class PointCloudFilterList {
 			integer_filter_values.push(
 				...filter.integer_filter_values
 			);
-			float_filter_values.push(...filter.float_filter_values);
+			if (!isTextureListFilter) {
+				float_filter_values.push(...filter.float_filter_values);
+			}
 		}
 
 		return {

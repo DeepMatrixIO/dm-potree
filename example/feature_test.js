@@ -892,10 +892,17 @@ function init() {
 					};
 
 					const coordsInput = document.getElementById('input-line-dist-coords');
-					let floatLineString = parseFloatList(coordsInput ? coordsInput.value : '', []);
+					const lastMeasure = getLastLineDistanceMeasure();
+					const isNewMeasure = Boolean(lastMeasure && !activeLineDistBindings.some(b => b.measure === lastMeasure));
+					let floatLineString = isNewMeasure
+						? extractMeasureXYZ(lastMeasure)
+						: parseFloatList(coordsInput ? coordsInput.value : '', []);
+
+					if (isNewMeasure && coordsInput) {
+						coordsInput.value = JSON.stringify(floatLineString);
+					}
 
 					if (floatLineString.length < 6 || floatLineString.length % 3 !== 0) {
-						const lastMeasure = getLastLineDistanceMeasure();
 						if (!lastMeasure) {
 							log("ERROR: No line distance measurement with at least 2 vertices found. Draw a line with Linear Distance Tool or extract coords first.", "error");
 							setPassState('line-distance-filter', false);
@@ -923,13 +930,16 @@ function init() {
 					}
 
 					const filter = sceneSG.addStaticLineDistanceColorFilter(floatLineString, floatColors, floatRanges);
+					if (lastMeasure) {
+						bindMeasureToLineDistanceFilter(lastMeasure, filter, floatRanges, floatColors);
+					}
 					if (viewer && typeof viewer.requestRender === 'function') {
 						viewer.requestRender();
 					}
 
 					const numVertices = floatLineString.length / 3;
 					const numRanges = floatRanges.length / 2;
-					log(`SUCCESS [LineDistanceFilter]: Added static line distance color filter with ${numVertices} vertices (${floatLineString.length} floats), ${numRanges} distance range(s) [${floatRanges.join(', ')}] and colors [${floatColors.join(', ')}].`, "success");
+					log(`SUCCESS [LineDistanceFilter]: Added static line distance color filter with ${numVertices} vertices (${floatLineString.length} floats), ${numRanges} distance range(s) [${floatRanges.join(', ')}] and colors [${floatColors.join(', ')}].${lastMeasure ? ' Live-bound to LineMeasure vertices.' : ''}`, "success");
 					console.log("LineDistanceFilter created:", {floatLineString, floatColors, floatRanges, filter});
 					setPassState('line-distance-filter', true);
 				} catch (err) {
@@ -2406,6 +2416,7 @@ function init() {
 			if (typeof viewer.requestRender === 'function') {
 				viewer.requestRender();
 			}
+			clearLineDistanceBindings();
 			expandedMixedFilters.clear();
 			renderMixedFiltersDebugList();
 
@@ -2443,6 +2454,51 @@ function init() {
 		return typeof measure.toXYZArray === 'function'
 			? measure.toXYZArray()
 			: measure.points.flatMap(p => [p.position.x, p.position.y, p.position.z]);
+	}
+
+	const activeLineDistBindings = [];
+
+	function clearLineDistanceBindings() {
+		while (activeLineDistBindings.length > 0) {
+			const b = activeLineDistBindings.pop();
+			if (b.measure && typeof b.measure.removeEventListener === 'function') {
+				['marker_moved', 'marker_dropped', 'marker_added', 'marker_removed'].forEach(evt => {
+					b.measure.removeEventListener(evt, b.onUpdate);
+				});
+			}
+		}
+	}
+
+	function bindMeasureToLineDistanceFilter(measure, filter, floatRanges, floatColors) {
+		if (!measure || !filter || typeof measure.addEventListener !== 'function') return;
+
+		const onUpdate = () => {
+			if (!sceneSG.mixedFilters || !sceneSG.mixedFilters.includes(filter)) {
+				return;
+			}
+			const newLineString = extractMeasureXYZ(measure);
+			if (newLineString.length < 6) return;
+
+			filter.float_filter_values = [...floatRanges, ...floatColors, ...newLineString];
+			if (filter.filterList && filter.filterList.length > 0) {
+				filter.filterList[0][1] = newLineString.length / 3; // update numVertices
+			}
+
+			const coordsInput = document.getElementById('input-line-dist-coords');
+			if (coordsInput) coordsInput.value = JSON.stringify(newLineString);
+
+			if (expandedMixedFilters.has(filter)) {
+				renderMixedFiltersDebugList();
+			}
+			if (viewer && typeof viewer.requestRender === 'function') {
+				viewer.requestRender();
+			}
+		};
+
+		['marker_moved', 'marker_dropped', 'marker_added', 'marker_removed'].forEach(evt => {
+			measure.addEventListener(evt, onUpdate);
+		});
+		activeLineDistBindings.push({measure, filter, onUpdate});
 	}
 
 	const btnLineDistMeasure = document.getElementById('btn-line-dist-measure');
