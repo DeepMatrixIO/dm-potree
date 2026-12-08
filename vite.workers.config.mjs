@@ -5,7 +5,7 @@ export default defineConfig({
     outDir: 'example/workers',
     emptyOutDir: false,
     minify: false,
-    sourcemap: false,
+    sourcemap: true,
     rollupOptions: {
       input: {
         'BinaryDecoderWorker': 'src/workers/BinaryDecoderWorker.js',

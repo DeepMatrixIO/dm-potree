@@ -144,7 +144,7 @@ export class Potree {
 				this.scriptPath = this.scriptPath.slice(0, -1);
 			}
 		} else if (import.meta) {
-			this.scriptPath = new URL(import.meta.url + "/..").href;
+			this.scriptPath = new URL(".", import.meta.url).href;
 			if (this.scriptPath.slice(-1) === '/') {
 				this.scriptPath = this.scriptPath.slice(0, -1);
 			}

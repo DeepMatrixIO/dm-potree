@@ -116,9 +116,9 @@ export class NodeLoader {
 				? 'DecoderWorker_brotli.js'
 				: 'DecoderWorker.js';
 
-			// Vite module build writes workers to /example/workers while scriptPath is /dist.
+			// Vite module build writes workers to /example/workers while scriptPath is /dist (or /src in dev).
 			let workerPath = `${Potree.scriptPath}/workers/2.0/${workerFile}`;
-			if (Potree.scriptPath.endsWith('/dist')) {
+			if (Potree.scriptPath.endsWith('/dist') || Potree.scriptPath.endsWith('/src')) {
 				workerPath = `${window.location.origin}/example/workers/2.0/${workerFile}`;
 			}
 

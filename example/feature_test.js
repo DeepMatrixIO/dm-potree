@@ -1,5 +1,7 @@
 import {Vector3, SphereGeometry, MeshBasicMaterial, Mesh} from 'three';
-import {Potree, PScene, Viewer, Profile, Measure} from '../dist/potree_module.js';
+// Import directly from src/ for unbundled, non-minified debugging & live HMR in Vite dev:
+// import {Potree, PScene, Viewer, Profile, Measure} from '../dist/potree_module.js';
+import {Potree, PScene, Viewer, Profile, Measure} from '../src/potree_module.js';
 import {extractZAtXY, extractZBatchAtXY, extractZHistogramAtXY, extractZHistogramBatchAtXY, extractZCircleAtXY} from '../src/utils/pointcloud_tools.js';
 import {VolumeLineTool} from '../src/utils/VolumeLineTool.js';
 import {SphereVolume} from '../src/utils/Volume.js';

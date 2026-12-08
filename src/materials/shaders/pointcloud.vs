@@ -2180,28 +2180,21 @@ bool doFiltering(bool isInside) {
 			// #endif
 
 			//means, i need to compute the capsule distance for all lines, in the shape of texture
-			//by bvrute force, i hace to iterate trough all filters of capsule distance
-			#if defined(num_line_distance_filters) && num_line_distance_filters > 0
+			//by brute force, i have to iterate through all filters of capsule distance
+			#if defined(num_logical_filters) && num_logical_filters > 0 && defined(num_line_distance_filters) && num_line_distance_filters > 0
 			{
-				// pre-pass: global min distance to every line box containing the point
-				int preLineIdx = 0;
+				// pre-pass: global min distance to every capsule line filter
 				minLineDistance = 1e20;
-				for(int j = 0; j < mixed_filters; j++5) {
-					int ft = uMixedFilters[j];
+				for(int j = 0; j < num_logical_filters * 5; j += 5) {
+					int ft = uFilterList[j];
 					if(ft == OP_CAPSULE_DISTANCE) {
-							//extract all lines for this filter and compute
+						// [operator, numVertices, dataOffset, numColors, listType]
+						int numVertices = uFilterList[j + 1];
+						int dataOffset = uFilterList[j + 2];
+						int numColors = uFilterList[j + 3];
 
-						int numVertices=uMixedFilters[j+1];
-
-						int numColors=uMixedFilters[j+3];
-						int dataType=uMixedFilters[j+4];
-
-						int dataOffset =uMixedFilters[j+5] + numColors*5 ;//twice the distances , three times the colors
-						capsuleDistance(worldPosition.xyz,
-										uLineDistanceRenderers[dataOffset],
-										numVertices
-										);
-
+						int vertexStart = dataOffset + numColors * 5; // 2*numColors ranges + 3*numColors rgb
+						capsuleDistance(worldPosition.xyz, vertexStart, numVertices * 3);
 					}
 				}
 			}
@@ -2365,7 +2358,8 @@ bool doFiltering(bool isInside) {
 							}
 
 							case OP_COLORIZE: {
-								int startIndex=uFloatFilterValues[index1];
+								int startIndex = int(uFloatFilterValues[index1]);
+								int attributeIdx=index1;
 								//the other indices are not used,
 
 								assignedColor = vec3(uFloatFilterValues[startIndex], uFloatFilterValues[startIndex + 1], uFloatFilterValues[startIndex + 2]);
@@ -2377,70 +2371,54 @@ bool doFiltering(bool isInside) {
 								#if defined(visible_classes) && visible_classes > 0
 								//  //takes as classification value
 								lastClassification = currentClassification;
-								currentClassification = attributeIdx;
+								currentClassification = attribIdx;
+								// currentClassification = index1;
 								// isVisible = uVisibleClasses[attributeIdx];// == 0 ? 0 :1;
 								// // isVisibleClassification=true;
 								#endif
 
-								isIn=true;
-								}
+								isIn = true;
+								currentFilterChainValue = currentFilterChainValue && isIn;
+								stopped = false;
+								break;
+							}
 
 							case OP_CAPSULE_DISTANCE: {
-
-								//as it is, i have know the distance to the line
-								//and asign the color based on the distance and
-
 								//filter holds as
 								//[operator,
 								//num vertices,  index 1
 								//data offset,   index2
 								//num_colors,distances, index3
 								//list_type ]
-
-								int numVertices = attributeIdx;
+								#if defined(num_line_distance_filters) && num_line_distance_filters > 0
+								int numVertices = attribIdx;
 								int dataOffset = index1;
 								int numColors = index2;
 
-								int listType = index3;//this is meant to be 2 and is not really in use
-
 								//distance should be already computed in minLineDistance
+								isIn = false;
+								colorize = true;
+								highlight = false;
 
+								for(int c = 0; c < numColors; c++) {
+									float minDistance = fetchLineDistanceFloat(dataOffset + c * 2);
+									float maxDistance = fetchLineDistanceFloat(dataOffset + c * 2 + 1);
 
-
-
-								for(int i=0; i < numColors*2; i+=2){
-									float minDistance = fetchLineDistanceFloat(dataOffset + i 	);
-									float maxDistance = fetchLineDistanceFloat(dataOffset + i +1);
-
-									if(minLineDistance <maxDistance &&  minLineDistance >= minLineDistance){
+									if(minLineDistance < maxDistance && minLineDistance >= minDistance) {
+										int colorOffset = dataOffset + numColors * 2 + c * 3;
 										assignedColor = vec3(
-											fetchLineDistanceFloat[dataOffset+ numColors *2 + i ],
-											fetchLineDistanceFloat[dataOffset+ numColors *2 + i +1],
-											fetchLineDistanceFloat[dataOffset+ numColors *2 + i +2]
+											fetchLineDistanceFloat(colorOffset),
+											fetchLineDistanceFloat(colorOffset + 1),
+											fetchLineDistanceFloat(colorOffset + 2)
 										);
 
-										result = true;
-										colorize = true;
-										highlight = false;
-
+										isIn = true;
 										break;
 									}
 								}
-
-									result = false;
-									colorize = true;
-									highlight = false;
-									break;
-
-								}
-								//as this is not assigned to classification, skip it so it stays at -1
-								//clipTask= CLIPTASK_COLORIZE;
-
-
-							case OP_CAPSULE_DISTANCE:{
-								isIn = isPointInCapsuleDistance(uClipCapsules[capsuleFilterIndex], position);
 								currentFilterChainValue = currentFilterChainValue && isIn;
 								stopped = false;
+								#endif
 								break;
 							}
 							//not in use really as requires chainedboxes and is odd

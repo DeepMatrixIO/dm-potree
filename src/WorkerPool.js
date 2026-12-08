@@ -10,7 +10,8 @@ export class WorkerPool{
 		}
 
 		if (this.workers[url].length === 0){
-			let worker = new Worker(url);
+			const isClassicWorker = url.includes('EptLaszipDecoderWorker') || url.includes('LASDecoderWorker');
+			let worker = isClassicWorker ? new Worker(url) : new Worker(url, {type: 'module'});
 			this.workers[url].push(worker);
 		}
 
