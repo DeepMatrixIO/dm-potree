@@ -930,6 +930,7 @@ function init() {
 					}
 
 					const filter = sceneSG.addStaticLineDistanceColorFilter(floatLineString, floatColors, floatRanges);
+					sceneSG.addStaticStopFilter();
 					if (lastMeasure) {
 						bindMeasureToLineDistanceFilter(lastMeasure, filter, floatRanges, floatColors);
 					}
@@ -946,6 +947,34 @@ function init() {
 					log("ERROR in LineDistanceFilter: " + err.message, "error");
 					console.error("ERROR in LineDistanceFilter:", err);
 					setPassState('line-distance-filter', false);
+				}
+			}
+		},
+		'class-high-veg': {
+			id: 'class-high-veg',
+			name: 'Classification Filter',
+			status: 'status-class-high-veg',
+			checkbox: 'check-class-high-veg',
+			passed: false,
+			run: async () => {
+				const selectEl = document.getElementById('select-class-filter');
+				const classVal = selectEl ? parseInt(selectEl.value, 10) : 5;
+				const classLabel = (selectEl && selectEl.selectedOptions && selectEl.selectedOptions[0])
+					? selectEl.selectedOptions[0].textContent
+					: `${classVal}`;
+				log(`CLASSIFICATION FILTER: Adding static filter for classification == ${classLabel}...`);
+				try {
+					const filter = sceneSG.addStaticFilterSelectClass(classVal);
+					if (viewer && typeof viewer.requestRender === 'function') {
+						viewer.requestRender();
+					}
+					log(`SUCCESS: Added classification == ${classLabel} filter to scene.mixedFilters.`, "success");
+					console.log("Classification filter created:", {classVal, classLabel, filter});
+					setPassState('class-high-veg', true);
+				} catch (err) {
+					log("ERROR adding Classification filter: " + err.message, "error");
+					console.error("ERROR adding Classification filter:", err);
+					setPassState('class-high-veg', false);
 				}
 			}
 		}

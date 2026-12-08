@@ -412,6 +412,24 @@ export class PointCloudFilter {
 		return FilterOperationType.getName(this.operator) ?? "UNKNOWN";
 	}
 
+	/**
+	 * Static factory creating a logical filter that selects only points whose classification equals classValue.
+	 * @param {number} classValue ASPRS classification code (e.g. 5 = High Vegetation)
+	 * @returns {PointCloudFilter}
+	 */
+	static selectClassificationEquals(classValue) {
+		return new PointCloudFilter(
+			FilterOperationType.EQUALS_CONST,
+			0,
+			0,
+			-1,
+			FilterConstListType.FLOAT_LIST,
+			['classification'],
+			[],
+			[classValue]
+		);
+	}
+
 
 	get intType() {
 		return this._intType;

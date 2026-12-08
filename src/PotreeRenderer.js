@@ -718,6 +718,12 @@ export class Renderer {
 
 
 
+		// Delete previous VBO if replacing packed attributes on an existing node buffer
+		const existingPackedVbo = webglBuffer.vbos.get("filterPackedAttributes");
+		if (existingPackedVbo && existingPackedVbo.handle) {
+			gl.deleteBuffer(existingPackedVbo.handle);
+		}
+
 		// Create VBO for packed data
 		const vbo = gl.createBuffer();
 		gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
@@ -737,6 +743,7 @@ export class Renderer {
 			type: Float32Array,
 			version: 0
 		});
+		webglBuffer.packedAttributesKey = (filterAttributeNames || []).join(",");
 	}
 
 
@@ -1106,21 +1113,26 @@ export class Renderer {
 			////////////////////////////////////////////////////////////////////
 			//setting per vertex attributes and storing in map
 			let webglBuffer = null;
+			const packedKey = (material.filterPackedAttributes || []).join(",");
 			if (!this.buffers.has(geometry)) {
 				//webglBuffer = this.createBuffer(geometry);
 				webglBuffer = this.createBuffer(geometry, material.filterPackedAttributes);//hardcoded packed attributes
 				this.buffers.set(geometry, webglBuffer);
 			} else {
 				webglBuffer = this.buffers.get(geometry);
-				for (let attributeName in geometry.attributes) {
-					let attribute = geometry.attributes[attributeName];
-
-					if (attribute.version > webglBuffer.vbos.get(attributeName).version) {
-						this.updateBuffer(geometry, material.filterPackedAttributes);
+				let needsBufferUpdate = (webglBuffer.packedAttributesKey !== packedKey);
+				if (!needsBufferUpdate) {
+					for (let attributeName in geometry.attributes) {
+						let attribute = geometry.attributes[attributeName];
+						let vboEntry = webglBuffer.vbos.get(attributeName);
+						if (!vboEntry || attribute.version > vboEntry.version) {
+							needsBufferUpdate = true;
+							break;
+						}
 					}
-					if (material.filterPackedAttributes.length > 0 && material.filterPackedAttributesUpdated) {
-						this.updateBuffer(geometry, material.filterPackedAttributes);
-					}
+				}
+				if (needsBufferUpdate) {
+					this.updateBuffer(geometry, material.filterPackedAttributes);
 				}
 			}
 

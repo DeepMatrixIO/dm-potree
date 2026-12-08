@@ -285,6 +285,22 @@ export class PScene extends EventDispatcher {
 		return filter;
 	}
 
+	/**
+	 * Creates a static logical filter selecting only points whose classification equals classValue.
+	 * @param {number} classValue ASPRS classification value (e.g. 5 = High Vegetation)
+	 * @returns {PointCloudFilter}
+	 */
+	addStaticFilterSelectClass(classValue) {
+		let filter = PointCloudFilter.selectClassificationEquals(classValue);
+		this.mixedFilters.push(filter);
+		this.dispatchEvent({
+			'type': 'filter_added',
+			'scene': this,
+			'filter': filter
+		});
+		return filter;
+	}
+
 
 
 	addStaticFilter(operator, attributeIndex, optIndex1, optIndex2, listType, attributeList, integerList, floatList) {//filter i set of objects containing all items, making easier to manage items

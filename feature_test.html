@@ -1171,6 +1171,51 @@
 								title="Remove all mixed filters">🗑️ Clear Filters</button>
 						</div>
 					</div>
+
+					<!-- Classification Equals Filter -->
+					<div class="test-item" id="item-class-high-veg">
+						<div class="test-meta">
+							<div class="test-title-area">
+								<span class="test-title">19. Classification Filter (Equals Class)</span>
+								<span class="test-desc">Add a static logical filter selecting only points matching the
+									chosen ASPRS classification value.</span>
+							</div>
+							<div class="status-container">
+								<span class="status-badge status-idle" id="status-class-high-veg">Untested</span>
+							</div>
+						</div>
+						<div style="display: flex; gap: 6px; align-items: center; margin-top: 4px;">
+							<label for="select-class-filter"
+								style="font-size: 11px; color: #9ca3af; white-space: nowrap;">Class:</label>
+							<select id="select-class-filter"
+								style="flex: 1; min-width: 0; padding: 4px 6px; font-size: 11px; background: #0f172a; border: 1px solid rgba(255,255,255,0.15); color: #e5e7eb; border-radius: 4px;">
+								<option value="0">0 - Never Classified</option>
+								<option value="1">1 - Unclassified</option>
+								<option value="2">2 - Ground</option>
+								<option value="3">3 - Low Vegetation</option>
+								<option value="4">4 - Medium Vegetation</option>
+								<option value="5" selected>5 - High Vegetation</option>
+								<option value="6">6 - Building</option>
+								<option value="7">7 - Low Point (Noise)</option>
+								<option value="8">8 - Key-Point</option>
+								<option value="9">9 - Water</option>
+								<option value="12">12 - Overlap</option>
+								<option value="13">13 - Wire - Guard (Shield)</option>
+								<option value="14">14 - Wire - Conductor (Phase)</option>
+								<option value="15">15 - Transmission Tower</option>
+								<option value="16">16 - Wire-Structure Connector</option>
+								<option value="17">17 - Bridge Deck</option>
+								<option value="18">18 - High Noise</option>
+							</select>
+						</div>
+						<div class="test-actions-row" style="margin-top: 6px; flex-wrap: wrap; gap: 6px;">
+							<label class="manual-check">
+								<input type="checkbox" id="check-class-high-veg"> Checked Passed
+							</label>
+							<button class="action-btn" id="btn-class-high-veg" name="SelectClassification"
+								title="Add classification == selected class filter">🌲 Add Class Filter</button>
+						</div>
+					</div>
 				</div>
 			</div>
 
