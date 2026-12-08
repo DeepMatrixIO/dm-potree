@@ -774,12 +774,13 @@ export class PointCloudMaterial extends RawShaderMaterial {
 		//as now is handled as a mixed filter, no new uniform. Actually is only a single filter
 		// this.uniforms.lineDistanceRenderers.value = meta;//actual filter, they should be fewer
 
-		// Lightweight signature across all floats so moving any vertex X/Y/Z triggers a texture re-upload
+		// Lightweight signature across versions & floats so moving/inserting/removing any vertex triggers texture re-upload
 		let floatChecksum = 0;
 		for (let k = 0; k < flatFloats.length; k++) {
 			floatChecksum += flatFloats[k] * (k + 1);
 		}
-		const dataKey = `${activeFilters.length}|${flatFloats.length}|${meta.join(',')}|${floatChecksum}`;
+		const versions = activeFilters.map(f => f._dataVersion || 0).join(',');
+		const dataKey = `${activeFilters.length}|${flatFloats.length}|${versions}|${meta.join(',')}|${floatChecksum}`;
 		if (dataKey !== this._lineDistanceDataKey) {
 			this._lineDistanceDataKey = dataKey;
 

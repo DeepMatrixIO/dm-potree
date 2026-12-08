@@ -2479,9 +2479,14 @@ function init() {
 			const newLineString = extractMeasureXYZ(measure);
 			if (newLineString.length < 6) return;
 
-			filter.float_filter_values = [...floatRanges, ...floatColors, ...newLineString];
-			if (filter.filterList && filter.filterList.length > 0) {
-				filter.filterList[0][1] = newLineString.length / 3; // update numVertices
+			if (typeof filter.updateLineGeometry === 'function') {
+				filter.updateLineGeometry(newLineString);
+			} else {
+				filter.float_filter_values = [...floatRanges, ...floatColors, ...newLineString];
+				if (filter.filterList && filter.filterList.length > 0) {
+					filter.filterList[0][1] = newLineString.length / 3; // update numVertices
+				}
+				filter._dataVersion = (filter._dataVersion || 0) + 1;
 			}
 
 			const coordsInput = document.getElementById('input-line-dist-coords');

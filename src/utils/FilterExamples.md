@@ -362,3 +362,81 @@ setMixedFilters()
 
 
 within the renderNodes, explicit code is used to populate the actual uniforms
+
+===============================
+## Updating Geometry & Vertices on a LineDistanceFilter (`CAPSULE_DISTANCE = 102`)
+
+### 1. Creating a LineDistanceFilter
+Each line feature is a `PointCloudFilter` with `operator = FilterOperationType.CAPSULE_DISTANCE (102)`, `intType = FilterIntType.LOGICAL (10)`, and `list_type = FilterConstListType.TEXTURE_LIST (2)`.
+
+Actual runtime layout in `filter.float_filter_values` (packed into an `R32F` `DataTexture`):
+- **Ranges** (`numColors * 2` floats): `[min0, max0, min1, max1, ...]`
+- **Colors** (`numColors * 3` floats, RGB in `0.0..1.0`): `[r0, g0, b0, r1, g1, b1, ...]`
+- **Vertices** (`numVertices * 3` floats, world XYZ): `[x0, y0, z0, x1, y1, z1, ...]`
+- **Filter tuple in `uFilterList`**: `[102, numVertices, dataOffset, numColors, 2]`
+
+```js
+const floatLineString = [x0, y0, z0, x1, y1, z1, x2, y2, z2]; // n vertices -> n - 1 segments
+const floatColors     = [1, 0, 0,  1, 1, 0,  0, 1, 0];        // 3 RGB colors (0..1)
+const floatRanges     = [0, 2,     2, 5,     5, 10];          // 3 [min, max) distance ranges
+
+const filter = viewer.scene.addStaticLineDistanceColorFilter(
+    floatLineString,
+    floatColors,
+    floatRanges
+);
+```
+
+### 2. Updating Geometry, Middle Vertices, Ranges, or Colors
+All update methods live directly on the returned `PointCloudFilter` instance. Each method keeps `filterList[0]` (`numVertices` / `numColors`) and `float_filter_values` in sync and increments `filter._dataVersion`, which automatically triggers:
+- `PointCloudMaterial.setLineDistanceRenderers()` to repack the `R32F` `DataTexture` (`uLineDistanceTexture`) and update `uLineDistanceTexWidth`.
+- `PointCloudFilterList.flatten()` to recalculate `offsetTexture` (`dataOffset`) for every subsequent `LineDistanceFilter` in `uFilterList` (even when inserting/removing vertices changes the array length).
+
+```js
+// Replace the entire polyline (e.g. from a Measure, GeoJSON, or external editor):
+filter.updateLineGeometry([x0, y0, z0, x1, y1, z1, x2, y2, z2]);
+
+// Move a single vertex (start, middle, or end) in place:
+filter.moveLineVertex(1, newX, newY, newZ);
+
+// Insert a new vertex in the middle (e.g. between vertex 0 and vertex 1):
+filter.insertLineVertex(1, midX, midY, midZ);
+
+// Remove a vertex by index (keeps at least 1 vertex):
+filter.removeLineVertex(1);
+
+// Update distance ranges and RGB colors without touching the vertices:
+filter.updateLineRangesAndColors([0, 3, 3, 8], [1, 0, 0, 0, 0, 1]);
+
+// Toggle visibility on/off without removing the filter:
+filter.visible = false; // or true
+
+// Trigger a render if using on-demand rendering:
+viewer.requestRender?.();
+```
+
+### 3. Live-Binding to a Potree `Measure` (Interactive Vertex Editing)
+```js
+function bindMeasureToLineDistanceFilter(measure, filter, viewer) {
+    const onUpdate = () => {
+        const xyz = measure.toXYZArray(); // flat [x0, y0, z0, ...]
+        if (xyz.length >= 6) {
+            filter.updateLineGeometry(xyz);
+            viewer.requestRender?.();
+        }
+    };
+    ['marker_moved', 'marker_dropped', 'marker_added', 'marker_removed']
+        .forEach(evt => measure.addEventListener(evt, onUpdate));
+
+    // Return an unsubscribe function for cleanup:
+    return () => {
+        ['marker_moved', 'marker_dropped', 'marker_added', 'marker_removed']
+            .forEach(evt => measure.removeEventListener(evt, onUpdate));
+    };
+}
+```
+
+### 4. Multiple LineDistanceFilters & Overlap Behavior
+- Each `addStaticLineDistanceColorFilter(...)` call appends a separate filter to `scene.mixedFilters`.
+- `PointCloudMaterial.setLineDistanceRenderers()` concatenates all visible filters' `float_filter_values` into one `R32F` texture (`width <= 2048`).
+- In `pointcloud.vs`, each `OP_CAPSULE_DISTANCE` filter computes its own polyline distance (`capsuleDistance`) and evaluates only its own ranges and colors; where two lines overlap, the **closer line wins** (`filterDist < minLineDistance`).

@@ -49,6 +49,7 @@ export class PointCloudFilter {
 		this.filterList = []; //filter is a single array with all the values
 		this.integer_filter_values = integer_filter_values;
 		this.float_filter_values = float_filter_values;
+		this._dataVersion = 0;
 
 		// let operator=filter[0]; //first item is the operator, if not provided, it is set to ALL
 
@@ -306,6 +307,104 @@ export class PointCloudFilter {
 	}
 	set groupId(value) {
 		this._groupId = value;
+	}
+
+	/**
+	 * Replaces the linestring vertices of a CAPSULE_DISTANCE filter while preserving its ranges & colors.
+	 * Automatically updates numVertices in filterList[0][1] and bumps _dataVersion for GPU texture re-upload.
+	 * @param {number[]} floatLineString flat [x0, y0, z0, x1, y1, z1, ...]
+	 */
+	updateLineGeometry(floatLineString) {
+		if (this.operator !== FilterOperationType.CAPSULE_DISTANCE || !this.filterList.length) {
+			return false;
+		}
+		if (!Array.isArray(floatLineString) || floatLineString.length < 3 || floatLineString.length % 3 !== 0) {
+			return false;
+		}
+		const numColors = this.filterList[0][3] || 0;
+		const headerLen = numColors * 5; // 2*numColors ranges + 3*numColors rgb
+		const header = this.float_filter_values.slice(0, headerLen);
+		this.float_filter_values = [...header, ...floatLineString];
+		this.filterList[0][1] = floatLineString.length / 3; // numVertices
+		this._dataVersion = (this._dataVersion || 0) + 1;
+		return true;
+	}
+
+	/**
+	 * Moves a single vertex (start, middle, or end) of a CAPSULE_DISTANCE filter in place.
+	 */
+	moveLineVertex(vertexIndex, x, y, z) {
+		if (this.operator !== FilterOperationType.CAPSULE_DISTANCE || !this.filterList.length) {
+			return false;
+		}
+		const numVertices = this.filterList[0][1] || 0;
+		if (vertexIndex < 0 || vertexIndex >= numVertices) {
+			return false;
+		}
+		const numColors = this.filterList[0][3] || 0;
+		const base = numColors * 5 + vertexIndex * 3;
+		this.float_filter_values[base] = x;
+		this.float_filter_values[base + 1] = y;
+		this.float_filter_values[base + 2] = z;
+		this._dataVersion = (this._dataVersion || 0) + 1;
+		return true;
+	}
+
+	/**
+	 * Inserts a new vertex at vertexIndex (0..numVertices, including middle of a polyline)
+	 * and shifts subsequent vertices; downstream filter offsets in uFilterList & R32F texture update automatically.
+	 */
+	insertLineVertex(vertexIndex, x, y, z) {
+		if (this.operator !== FilterOperationType.CAPSULE_DISTANCE || !this.filterList.length) {
+			return false;
+		}
+		const numVertices = this.filterList[0][1] || 0;
+		const idx = Math.max(0, Math.min(vertexIndex, numVertices));
+		const numColors = this.filterList[0][3] || 0;
+		const insertPos = numColors * 5 + idx * 3;
+		this.float_filter_values.splice(insertPos, 0, x, y, z);
+		this.filterList[0][1] = numVertices + 1;
+		this._dataVersion = (this._dataVersion || 0) + 1;
+		return true;
+	}
+
+	/**
+	 * Removes the vertex at vertexIndex (preserving at least 1 vertex).
+	 */
+	removeLineVertex(vertexIndex) {
+		if (this.operator !== FilterOperationType.CAPSULE_DISTANCE || !this.filterList.length) {
+			return false;
+		}
+		const numVertices = this.filterList[0][1] || 0;
+		if (numVertices <= 1 || vertexIndex < 0 || vertexIndex >= numVertices) {
+			return false;
+		}
+		const numColors = this.filterList[0][3] || 0;
+		const removePos = numColors * 5 + vertexIndex * 3;
+		this.float_filter_values.splice(removePos, 3);
+		this.filterList[0][1] = numVertices - 1;
+		this._dataVersion = (this._dataVersion || 0) + 1;
+		return true;
+	}
+
+	/**
+	 * Updates distance ranges and colors of a CAPSULE_DISTANCE filter while preserving its linestring vertices.
+	 */
+	updateLineRangesAndColors(floatRanges, floatColors) {
+		if (this.operator !== FilterOperationType.CAPSULE_DISTANCE || !this.filterList.length) {
+			return false;
+		}
+		if (!Array.isArray(floatRanges) || !Array.isArray(floatColors) ||
+			floatRanges.length % 2 !== 0 || floatColors.length % 3 !== 0 ||
+			(floatRanges.length / 2) !== (floatColors.length / 3)) {
+			return false;
+		}
+		const oldNumColors = this.filterList[0][3] || 0;
+		const vertices = this.float_filter_values.slice(oldNumColors * 5);
+		this.float_filter_values = [...floatRanges, ...floatColors, ...vertices];
+		this.filterList[0][3] = floatRanges.length / 2; // numRanges / numColors
+		this._dataVersion = (this._dataVersion || 0) + 1;
+		return true;
 	}
 
 
@@ -572,6 +671,7 @@ export class PointCloudRenderFilter {
 		this.filterList = []; //filter is a single array with all the values
 		this.integer_filter_values = integer_filter_values;
 		this.float_filter_values = float_filter_values;
+		this._dataVersion = 0;
 
 		// let operator=filter[0]; //first item is the operator, if not provided, it is set to ALL
 
@@ -667,6 +767,104 @@ export class PointCloudRenderFilter {
 	}
 	set groupId(value) {
 		this._groupId = value;
+	}
+
+	/**
+	 * Replaces the linestring vertices of a CAPSULE_DISTANCE filter while preserving its ranges & colors.
+	 * Automatically updates numVertices in filterList[0][1] and bumps _dataVersion for GPU texture re-upload.
+	 * @param {number[]} floatLineString flat [x0, y0, z0, x1, y1, z1, ...]
+	 */
+	updateLineGeometry(floatLineString) {
+		if (this.operator !== FilterOperationType.CAPSULE_DISTANCE || !this.filterList.length) {
+			return false;
+		}
+		if (!Array.isArray(floatLineString) || floatLineString.length < 3 || floatLineString.length % 3 !== 0) {
+			return false;
+		}
+		const numColors = this.filterList[0][3] || 0;
+		const headerLen = numColors * 5; // 2*numColors ranges + 3*numColors rgb
+		const header = this.float_filter_values.slice(0, headerLen);
+		this.float_filter_values = [...header, ...floatLineString];
+		this.filterList[0][1] = floatLineString.length / 3; // numVertices
+		this._dataVersion = (this._dataVersion || 0) + 1;
+		return true;
+	}
+
+	/**
+	 * Moves a single vertex (start, middle, or end) of a CAPSULE_DISTANCE filter in place.
+	 */
+	moveLineVertex(vertexIndex, x, y, z) {
+		if (this.operator !== FilterOperationType.CAPSULE_DISTANCE || !this.filterList.length) {
+			return false;
+		}
+		const numVertices = this.filterList[0][1] || 0;
+		if (vertexIndex < 0 || vertexIndex >= numVertices) {
+			return false;
+		}
+		const numColors = this.filterList[0][3] || 0;
+		const base = numColors * 5 + vertexIndex * 3;
+		this.float_filter_values[base] = x;
+		this.float_filter_values[base + 1] = y;
+		this.float_filter_values[base + 2] = z;
+		this._dataVersion = (this._dataVersion || 0) + 1;
+		return true;
+	}
+
+	/**
+	 * Inserts a new vertex at vertexIndex (0..numVertices, including middle of a polyline)
+	 * and shifts subsequent vertices; downstream filter offsets in uFilterList & R32F texture update automatically.
+	 */
+	insertLineVertex(vertexIndex, x, y, z) {
+		if (this.operator !== FilterOperationType.CAPSULE_DISTANCE || !this.filterList.length) {
+			return false;
+		}
+		const numVertices = this.filterList[0][1] || 0;
+		const idx = Math.max(0, Math.min(vertexIndex, numVertices));
+		const numColors = this.filterList[0][3] || 0;
+		const insertPos = numColors * 5 + idx * 3;
+		this.float_filter_values.splice(insertPos, 0, x, y, z);
+		this.filterList[0][1] = numVertices + 1;
+		this._dataVersion = (this._dataVersion || 0) + 1;
+		return true;
+	}
+
+	/**
+	 * Removes the vertex at vertexIndex (preserving at least 1 vertex).
+	 */
+	removeLineVertex(vertexIndex) {
+		if (this.operator !== FilterOperationType.CAPSULE_DISTANCE || !this.filterList.length) {
+			return false;
+		}
+		const numVertices = this.filterList[0][1] || 0;
+		if (numVertices <= 1 || vertexIndex < 0 || vertexIndex >= numVertices) {
+			return false;
+		}
+		const numColors = this.filterList[0][3] || 0;
+		const removePos = numColors * 5 + vertexIndex * 3;
+		this.float_filter_values.splice(removePos, 3);
+		this.filterList[0][1] = numVertices - 1;
+		this._dataVersion = (this._dataVersion || 0) + 1;
+		return true;
+	}
+
+	/**
+	 * Updates distance ranges and colors of a CAPSULE_DISTANCE filter while preserving its linestring vertices.
+	 */
+	updateLineRangesAndColors(floatRanges, floatColors) {
+		if (this.operator !== FilterOperationType.CAPSULE_DISTANCE || !this.filterList.length) {
+			return false;
+		}
+		if (!Array.isArray(floatRanges) || !Array.isArray(floatColors) ||
+			floatRanges.length % 2 !== 0 || floatColors.length % 3 !== 0 ||
+			(floatRanges.length / 2) !== (floatColors.length / 3)) {
+			return false;
+		}
+		const oldNumColors = this.filterList[0][3] || 0;
+		const vertices = this.float_filter_values.slice(oldNumColors * 5);
+		this.float_filter_values = [...floatRanges, ...floatColors, ...vertices];
+		this.filterList[0][3] = floatRanges.length / 2; // numRanges / numColors
+		this._dataVersion = (this._dataVersion || 0) + 1;
+		return true;
 	}
 
 
