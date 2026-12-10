@@ -388,6 +388,56 @@ export class PointCloudFilter {
 	}
 
 	/**
+	 * Returns the world-space AABB of this CAPSULE_DISTANCE polyline padded by its max distance range.
+	 * Cached per _dataVersion for zero-cost per-node AABB culling in PotreeRenderer.
+	 * @returns {{minX: number, minY: number, minZ: number, maxX: number, maxY: number, maxZ: number}|null}
+	 */
+	getLineBoundingBox() {
+		if (this.operator !== FilterOperationType.CAPSULE_DISTANCE || !this.filterList.length) {
+			return null;
+		}
+		const ver = this._dataVersion || 0;
+		if (this._cachedLineBBox && this._cachedLineBBoxVersion === ver) {
+			return this._cachedLineBBox;
+		}
+		const numVertices = this.filterList[0][1] || 0;
+		const numColors = this.filterList[0][3] || 0;
+		const vals = this.float_filter_values || [];
+		if (numVertices < 1 || vals.length < numColors * 5 + numVertices * 3) {
+			return null;
+		}
+		let maxRange = 0;
+		for (let r = 0; r < numColors * 2; r++) {
+			const v = vals[r];
+			if (v > maxRange) maxRange = v;
+		}
+		const vStart = numColors * 5;
+		let minX = Infinity, minY = Infinity, minZ = Infinity;
+		let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
+		for (let i = 0; i < numVertices; i++) {
+			const x = vals[vStart + i * 3];
+			const y = vals[vStart + i * 3 + 1];
+			const z = vals[vStart + i * 3 + 2];
+			if (x < minX) minX = x;
+			if (y < minY) minY = y;
+			if (z < minZ) minZ = z;
+			if (x > maxX) maxX = x;
+			if (y > maxY) maxY = y;
+			if (z > maxZ) maxZ = z;
+		}
+		this._cachedLineBBox = {
+			minX: minX - maxRange,
+			minY: minY - maxRange,
+			minZ: minZ - maxRange,
+			maxX: maxX + maxRange,
+			maxY: maxY + maxRange,
+			maxZ: maxZ + maxRange,
+		};
+		this._cachedLineBBoxVersion = ver;
+		return this._cachedLineBBox;
+	}
+
+	/**
 	 * Updates distance ranges and colors of a CAPSULE_DISTANCE filter while preserving its linestring vertices.
 	 */
 	updateLineRangesAndColors(floatRanges, floatColors) {
@@ -863,6 +913,56 @@ export class PointCloudRenderFilter {
 		this.filterList[0][1] = numVertices - 1;
 		this._dataVersion = (this._dataVersion || 0) + 1;
 		return true;
+	}
+
+	/**
+	 * Returns the world-space AABB of this CAPSULE_DISTANCE polyline padded by its max distance range.
+	 * Cached per _dataVersion for zero-cost per-node AABB culling in PotreeRenderer.
+	 * @returns {{minX: number, minY: number, minZ: number, maxX: number, maxY: number, maxZ: number}|null}
+	 */
+	getLineBoundingBox() {
+		if (this.operator !== FilterOperationType.CAPSULE_DISTANCE || !this.filterList.length) {
+			return null;
+		}
+		const ver = this._dataVersion || 0;
+		if (this._cachedLineBBox && this._cachedLineBBoxVersion === ver) {
+			return this._cachedLineBBox;
+		}
+		const numVertices = this.filterList[0][1] || 0;
+		const numColors = this.filterList[0][3] || 0;
+		const vals = this.float_filter_values || [];
+		if (numVertices < 1 || vals.length < numColors * 5 + numVertices * 3) {
+			return null;
+		}
+		let maxRange = 0;
+		for (let r = 0; r < numColors * 2; r++) {
+			const v = vals[r];
+			if (v > maxRange) maxRange = v;
+		}
+		const vStart = numColors * 5;
+		let minX = Infinity, minY = Infinity, minZ = Infinity;
+		let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
+		for (let i = 0; i < numVertices; i++) {
+			const x = vals[vStart + i * 3];
+			const y = vals[vStart + i * 3 + 1];
+			const z = vals[vStart + i * 3 + 2];
+			if (x < minX) minX = x;
+			if (y < minY) minY = y;
+			if (z < minZ) minZ = z;
+			if (x > maxX) maxX = x;
+			if (y > maxY) maxY = y;
+			if (z > maxZ) maxZ = z;
+		}
+		this._cachedLineBBox = {
+			minX: minX - maxRange,
+			minY: minY - maxRange,
+			minZ: minZ - maxRange,
+			maxX: maxX + maxRange,
+			maxY: maxY + maxRange,
+			maxZ: maxZ + maxRange,
+		};
+		this._cachedLineBBoxVersion = ver;
+		return this._cachedLineBBox;
 	}
 
 	/**

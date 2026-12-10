@@ -1,6 +1,6 @@
 
 // import {max, mix} from "three/tsl";
-import {Matrix4, Texture, LinearFilter, RepeatWrapping, ClampToEdgeWrapping, MirroredRepeatWrapping, NearestFilter, NearestMipMapNearestFilter, NearestMipMapLinearFilter, LinearMipMapNearestFilter, LinearMipMapLinearFilter, UnsignedByteType, UnsignedShort4444Type, UnsignedShort5551Type, ByteType, ShortType, UnsignedShortType, IntType, UnsignedIntType, FloatType, HalfFloatType, AlphaFormat, RGBFormat, RGBAFormat, DepthFormat, DepthStencilFormat, AddEquation, SubtractEquation, ReverseSubtractEquation, ZeroFactor, OneFactor, SrcColorFactor, OneMinusSrcColorFactor, SrcAlphaFactor, OneMinusSrcAlphaFactor, DstAlphaFactor, OneMinusDstAlphaFactor, DstColorFactor, OneMinusDstColorFactor, SrcAlphaSaturateFactor, RGB_S3TC_DXT1_Format, RGBA_S3TC_DXT3_Format, RGBA_S3TC_DXT1_Format, RGBA_S3TC_DXT5_Format, RGB_PVRTC_4BPPV1_Format, RGBA_PVRTC_4BPPV1_Format, RGB_PVRTC_2BPPV1_Format, RGBA_PVRTC_2BPPV1_Format, RGB_ETC1_Format, MinEquation, MaxEquation, UnsignedInt248Type, DataTexture, CanvasTexture, OrthographicCamera, RedFormat, RGFormat} from 'three'
+import {Box3, Matrix4, Texture, LinearFilter, RepeatWrapping, ClampToEdgeWrapping, MirroredRepeatWrapping, NearestFilter, NearestMipMapNearestFilter, NearestMipMapLinearFilter, LinearMipMapNearestFilter, LinearMipMapLinearFilter, UnsignedByteType, UnsignedShort4444Type, UnsignedShort5551Type, ByteType, ShortType, UnsignedShortType, IntType, UnsignedIntType, FloatType, HalfFloatType, AlphaFormat, RGBFormat, RGBAFormat, DepthFormat, DepthStencilFormat, AddEquation, SubtractEquation, ReverseSubtractEquation, ZeroFactor, OneFactor, SrcColorFactor, OneMinusSrcColorFactor, SrcAlphaFactor, OneMinusSrcAlphaFactor, DstAlphaFactor, OneMinusDstAlphaFactor, DstColorFactor, OneMinusDstColorFactor, SrcAlphaSaturateFactor, RGB_S3TC_DXT1_Format, RGBA_S3TC_DXT3_Format, RGBA_S3TC_DXT1_Format, RGBA_S3TC_DXT5_Format, RGB_PVRTC_4BPPV1_Format, RGBA_PVRTC_4BPPV1_Format, RGB_PVRTC_2BPPV1_Format, RGBA_PVRTC_2BPPV1_Format, RGB_ETC1_Format, MinEquation, MaxEquation, UnsignedInt248Type, DataTexture, CanvasTexture, OrthographicCamera, RedFormat, RGFormat} from 'three'
 // import * as THREE from 'three';
 import {PointCloudTree} from "./PointCloudTree.js";
 import {ClipTask, ElevationGradientRepeat, PointSizeType} from "./defines.js";
@@ -851,6 +851,16 @@ export class Renderer {
 
 		let mat4holder = new Float32Array(16);
 
+		// Precompute padded world-space AABBs for active line distance filters so we can cull
+		// octree nodes that don't intersect any line filter (up to 128 lines in a uvec4 bitmask).
+		const lActiveLineFilterMask = shader.uniformLocations["uActiveLineFilterMask"];
+		const lineFilterBBoxes = (lActiveLineFilterMask !== undefined && material.lineDistanceFilters && material.lineDistanceFilters.length > 0)
+			? material.lineDistanceFilters.map(f => (typeof f.getLineBoundingBox === 'function' ? f.getLineBoundingBox() : null))
+			: null;
+		const nodeWorldBox = lineFilterBBoxes ? new Box3() : null;
+		const activeLineMask = lineFilterBBoxes ? new Uint32Array(4) : null;
+		let lastMask0 = -1, lastMask1 = -1, lastMask2 = -1, lastMask3 = -1;
+
 		let i = 0;
 		//nodes are rendered
 		//world matrix transformation is received from the node.sceneNode.matrixWorld
@@ -864,6 +874,48 @@ export class Renderer {
 
 			let world = (node.sceneNode && node.sceneNode.matrixWorld) ? node.sceneNode.matrixWorld : new Matrix4();
 			worldView.multiplyMatrices(view, world);//the world and view matrix is computed per node
+
+			if (lineFilterBBoxes) {
+				activeLineMask[0] = 0;
+				activeLineMask[1] = 0;
+				activeLineMask[2] = 0;
+				activeLineMask[3] = 0;
+
+				const localBox = (typeof node.getBoundingBox === 'function')
+					? node.getBoundingBox()
+					: (node.geometryNode ? node.geometryNode.boundingBox : node.boundingBox);
+
+				if (localBox && octree && octree.matrixWorld) {
+					nodeWorldBox.copy(localBox).applyMatrix4(octree.matrixWorld);
+					const nMin = nodeWorldBox.min;
+					const nMax = nodeWorldBox.max;
+					const maxTracked = Math.min(lineFilterBBoxes.length, 128);
+					for (let fIdx = 0; fIdx < maxTracked; fIdx++) {
+						const fb = lineFilterBBoxes[fIdx];
+						if (!fb || (
+							nMax.x >= fb.minX && nMin.x <= fb.maxX &&
+							nMax.y >= fb.minY && nMin.y <= fb.maxY &&
+							nMax.z >= fb.minZ && nMin.z <= fb.maxZ
+						)) {
+							activeLineMask[fIdx >> 5] |= (1 << (fIdx & 31)) >>> 0;
+						}
+					}
+				} else {
+					activeLineMask[0] = 0xFFFFFFFF;
+					activeLineMask[1] = 0xFFFFFFFF;
+					activeLineMask[2] = 0xFFFFFFFF;
+					activeLineMask[3] = 0xFFFFFFFF;
+				}
+
+				if (activeLineMask[0] !== lastMask0 || activeLineMask[1] !== lastMask1 ||
+					activeLineMask[2] !== lastMask2 || activeLineMask[3] !== lastMask3) {
+					gl.uniform4uiv(lActiveLineFilterMask, activeLineMask);
+					lastMask0 = activeLineMask[0];
+					lastMask1 = activeLineMask[1];
+					lastMask2 = activeLineMask[2];
+					lastMask3 = activeLineMask[3];
+				}
+			}
 
 			if (visibilityTextureData) {
 				let vnStart = visibilityTextureData.offsets.get(node);

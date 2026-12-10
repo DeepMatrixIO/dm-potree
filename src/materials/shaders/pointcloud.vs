@@ -268,12 +268,26 @@ uniform int uVisibleClasses[visible_classes];
 uniform sampler2D uLineDistanceTexture; // R32F DataTexture holding packed float arrays (ranges, colors, line vertices)
 uniform int uLineDistanceTexWidth;
 uniform int uLineDistanceRenderersCount;
+uniform uvec4 uActiveLineFilterMask; // per-octree-node bitmask (up to 128 line filters) for AABB culling
 // uniform int uLineDistanceRenderers[num_line_distance_filters * 4]; // [operator, numVertices, floatOffset, numRanges]
 
 float fetchLineDistanceFloat(int idx) {
 	int x = idx % uLineDistanceTexWidth;
 	int y = idx / uLineDistanceTexWidth;
 	return texelFetch(uLineDistanceTexture, ivec2(x, y), 0).r;
+}
+
+bool isLineFilterActiveForNode(int lineIdx) {
+	if(lineIdx >= 128) {
+		return true;
+	}
+	int word = lineIdx >> 5;
+	uint bit = 1u << uint(lineIdx & 31);
+	uint w = (word == 0) ? uActiveLineFilterMask.x :
+	         (word == 1) ? uActiveLineFilterMask.y :
+	         (word == 2) ? uActiveLineFilterMask.z :
+	                       uActiveLineFilterMask.w;
+	return (w & bit) != 0u;
 }
 #endif
 
@@ -1528,27 +1542,28 @@ bool lineSegmentOrtoDistance(vec3 point, vec3 lineStart, vec3 lineEnd) {
 //this is a coarse test to speedup computations. small enough segments will make accuracy non relevant.
 //simply compute a distance. Not all points will be computed as a previous inside check was performed.
 
-float lineSegmentDistance(vec3 point, vec3 lineStart, vec3 lineEnd) {
+float lineSegmentDistanceSq(vec3 point, vec3 lineStart, vec3 lineEnd) {
 	vec3 lineDir = lineEnd - lineStart;
 	vec3 pointDir = point - lineStart;
 	float lenSq = dot(lineDir, lineDir);
 	if (lenSq < 1e-6) {
-		return distance(point, lineStart);
+		return dot(pointDir, pointDir);
 	}
 	float t = clamp(dot(pointDir, lineDir) / lenSq, 0.0f, 1.0f);
-	vec3 closestPoint = lineStart + t * lineDir;
-	return distance(point, closestPoint);
+	vec3 diff = pointDir - t * lineDir;
+	return dot(diff, diff);
 }
 
-/** Computes the Capsule Distance (minimum distance from a 3D point to a polyline of n vertices / n - 1 segments)
- * stored as packed xyz floats in uLineDistanceTexture starting at startIndex for numFloats floats.
- * Reuses globals minLineDistance and currentLineDistance.
- */
-float capsuleDistance(vec3 point, int startIndex, int numVertices) {
-	float localMin = 1e20;
+float lineSegmentDistance(vec3 point, vec3 lineStart, vec3 lineEnd) {
+	return sqrt(lineSegmentDistanceSq(point, lineStart, lineEnd));
+}
+
+/** Computes the squared Capsule Distance (no sqrt inside the segment loop). */
+float capsuleDistanceSq(vec3 point, int startIndex, int numVertices) {
+	float localMinSq = 1e20;
 #if defined(num_line_distance_filters) && num_line_distance_filters > 0
 	if(numVertices < 1) {
-		return localMin;
+		return localMinSq;
 	}
 
 	vec3 segStart = vec3(
@@ -1558,8 +1573,8 @@ float capsuleDistance(vec3 point, int startIndex, int numVertices) {
 	);
 
 	if(numVertices == 1) {
-		currentLineDistance = distance(point, segStart);
-		return currentLineDistance;
+		vec3 d = point - segStart;
+		return dot(d, d);
 	}
 
 	for(int i = 1; i < numVertices; i++) {
@@ -1569,12 +1584,21 @@ float capsuleDistance(vec3 point, int startIndex, int numVertices) {
 			fetchLineDistanceFloat(vIdx + 1),
 			fetchLineDistanceFloat(vIdx + 2)
 		);
-		currentLineDistance = lineSegmentDistance(point, segStart, segEnd);
-		localMin = min(localMin, currentLineDistance);
+		float segDistSq = lineSegmentDistanceSq(point, segStart, segEnd);
+		localMinSq = min(localMinSq, segDistSq);
 		segStart = segEnd;
 	}
 #endif
-	return localMin;
+	return localMinSq;
+}
+
+/** Computes the Capsule Distance (minimum distance from a 3D point to a polyline of n vertices / n - 1 segments)
+ * stored as packed xyz floats in uLineDistanceTexture starting at startIndex.
+ */
+float capsuleDistance(vec3 point, int startIndex, int numVertices) {
+	float minSq = capsuleDistanceSq(point, startIndex, numVertices);
+	currentLineDistance = sqrt(minSq);
+	return currentLineDistance;
 }
 
 float capsuleDistance(int startIndex, int numVertices) {
@@ -2144,6 +2168,8 @@ bool doFiltering(bool isInside) {
 	int tetVolumeFilterIndex = 0;
 
 	int logicFilterIndex = 0;
+	int capsuleLineFilterIndex = 0;
+	float minLineDistanceSq = 1e20;
 
 
 
@@ -2370,15 +2396,25 @@ bool doFiltering(bool isInside) {
 							case OP_CAPSULE_DISTANCE: {
 								// [operator, numVertices, dataOffset, numColors, listType]
 								#if defined(num_line_distance_filters) && num_line_distance_filters > 0
+								int currLineIdx = capsuleLineFilterIndex;
+								capsuleLineFilterIndex++;
+
+								// Short-circuit: skip if earlier filters already rejected this point
+								// OR if this octree node's AABB does not intersect this line's padded AABB.
+								if(!currentFilterChainValue || !isLineFilterActiveForNode(currLineIdx)) {
+									break;
+								}
+
 								int numVertices = attribIdx;
 								int dataOffset = index1;
 								int numColors = index2;
 
 								int vertexStart = dataOffset + numColors * 5; // 2*numColors ranges + 3*numColors rgb
-								float filterDist = capsuleDistance(worldPosition.xyz, vertexStart, numVertices);
+								float filterDistSq = capsuleDistanceSq(worldPosition.xyz, vertexStart, numVertices);
 
-								// Only colorize from this filter if its linestring is closer than any previous match
-								if(filterDist < minLineDistance) {
+								// Only take sqrt and test ranges if this linestring is closer than any previous match
+								if(filterDistSq < minLineDistanceSq) {
+									float filterDist = sqrt(filterDistSq);
 									for(int c = 0; c < numColors; c++) {
 										float minDistance = fetchLineDistanceFloat(dataOffset + c * 2);
 										float maxDistance = fetchLineDistanceFloat(dataOffset + c * 2 + 1);
@@ -2390,11 +2426,10 @@ bool doFiltering(bool isInside) {
 												fetchLineDistanceFloat(colorOffset + 1),
 												fetchLineDistanceFloat(colorOffset + 2)
 											);
+											minLineDistanceSq = filterDistSq;
 											minLineDistance = filterDist;
-											if(currentFilterChainValue) {
-												olderColor = assignedColor;
-												globalValue = true;
-											}
+											olderColor = assignedColor;
+											globalValue = true;
 											colorize = true;
 											highlight = false;
 											break;
