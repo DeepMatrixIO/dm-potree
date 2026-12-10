@@ -1357,7 +1357,8 @@ export class PointCloudFilterList {
 				} else if (listType === FilterConstListType.TEXTURE_LIST) {
 					isTextureListFilter = true;
 					constIndex += offsetTexture;
-					offsetTexture += filter.float_filter_values.length;
+					// RGBA32F texel count: 2 texels per range/color pair + 1 texel per vertex
+					offsetTexture += optNumber * 2 + attrIndex;
 				}
 
 

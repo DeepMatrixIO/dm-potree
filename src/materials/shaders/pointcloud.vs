@@ -265,16 +265,20 @@ uniform int uVisibleClasses[visible_classes];
 #endif
 
 #if defined(num_line_distance_filters) && num_line_distance_filters > 0
-uniform sampler2D uLineDistanceTexture; // R32F DataTexture holding packed float arrays (ranges, colors, line vertices)
+#define LINE_DIST_TEX_WIDTH_MASK 2047
+#define LINE_DIST_TEX_WIDTH_SHIFT 11
+
+uniform sampler2D uLineDistanceTexture; // RGBA32F DataTexture (width 2048): [vec4(minD,maxD,0,0), vec4(r,g,b,0)]*numColors + [vec4(x,y,z,0)]*numVertices
 uniform int uLineDistanceTexWidth;
 uniform int uLineDistanceRenderersCount;
 uniform uvec4 uActiveLineFilterMask; // per-octree-node bitmask (up to 128 line filters) for AABB culling
-// uniform int uLineDistanceRenderers[num_line_distance_filters * 4]; // [operator, numVertices, floatOffset, numRanges]
 
-float fetchLineDistanceFloat(int idx) {
-	int x = idx % uLineDistanceTexWidth;
-	int y = idx / uLineDistanceTexWidth;
-	return texelFetch(uLineDistanceTexture, ivec2(x, y), 0).r;
+vec4 fetchLineDistanceVec4(int texelIdx) {
+	return texelFetch(
+		uLineDistanceTexture,
+		ivec2(texelIdx & LINE_DIST_TEX_WIDTH_MASK, texelIdx >> LINE_DIST_TEX_WIDTH_SHIFT),
+		0
+	);
 }
 
 bool isLineFilterActiveForNode(int lineIdx) {
@@ -1546,10 +1550,7 @@ float lineSegmentDistanceSq(vec3 point, vec3 lineStart, vec3 lineEnd) {
 	vec3 lineDir = lineEnd - lineStart;
 	vec3 pointDir = point - lineStart;
 	float lenSq = dot(lineDir, lineDir);
-	if (lenSq < 1e-6) {
-		return dot(pointDir, pointDir);
-	}
-	float t = clamp(dot(pointDir, lineDir) / lenSq, 0.0f, 1.0f);
+	float t = clamp(dot(pointDir, lineDir) / max(lenSq, 1e-12), 0.0f, 1.0f);
 	vec3 diff = pointDir - t * lineDir;
 	return dot(diff, diff);
 }
@@ -1558,19 +1559,15 @@ float lineSegmentDistance(vec3 point, vec3 lineStart, vec3 lineEnd) {
 	return sqrt(lineSegmentDistanceSq(point, lineStart, lineEnd));
 }
 
-/** Computes the squared Capsule Distance (no sqrt inside the segment loop). */
-float capsuleDistanceSq(vec3 point, int startIndex, int numVertices) {
+/** Computes the squared Capsule Distance (1 RGBA32F texelFetch per vertex, branchless segment distance, no sqrt in loop). */
+float capsuleDistanceSq(vec3 point, int startTexel, int numVertices) {
 	float localMinSq = 1e20;
 #if defined(num_line_distance_filters) && num_line_distance_filters > 0
 	if(numVertices < 1) {
 		return localMinSq;
 	}
 
-	vec3 segStart = vec3(
-		fetchLineDistanceFloat(startIndex),
-		fetchLineDistanceFloat(startIndex + 1),
-		fetchLineDistanceFloat(startIndex + 2)
-	);
+	vec3 segStart = fetchLineDistanceVec4(startTexel).xyz;
 
 	if(numVertices == 1) {
 		vec3 d = point - segStart;
@@ -1578,12 +1575,7 @@ float capsuleDistanceSq(vec3 point, int startIndex, int numVertices) {
 	}
 
 	for(int i = 1; i < numVertices; i++) {
-		int vIdx = startIndex + i * 3;
-		vec3 segEnd = vec3(
-			fetchLineDistanceFloat(vIdx),
-			fetchLineDistanceFloat(vIdx + 1),
-			fetchLineDistanceFloat(vIdx + 2)
-		);
+		vec3 segEnd = fetchLineDistanceVec4(startTexel + i).xyz;
 		float segDistSq = lineSegmentDistanceSq(point, segStart, segEnd);
 		localMinSq = min(localMinSq, segDistSq);
 		segStart = segEnd;
@@ -2406,26 +2398,20 @@ bool doFiltering(bool isInside) {
 								}
 
 								int numVertices = attribIdx;
-								int dataOffset = index1;
+								int dataOffset = index1; // texel offset into RGBA32F texture
 								int numColors = index2;
 
-								int vertexStart = dataOffset + numColors * 5; // 2*numColors ranges + 3*numColors rgb
+								int vertexStart = dataOffset + numColors * 2; // 2 vec4 texels per range/color pair
 								float filterDistSq = capsuleDistanceSq(worldPosition.xyz, vertexStart, numVertices);
 
 								// Only take sqrt and test ranges if this linestring is closer than any previous match
 								if(filterDistSq < minLineDistanceSq) {
 									float filterDist = sqrt(filterDistSq);
 									for(int c = 0; c < numColors; c++) {
-										float minDistance = fetchLineDistanceFloat(dataOffset + c * 2);
-										float maxDistance = fetchLineDistanceFloat(dataOffset + c * 2 + 1);
+										vec2 distRange = fetchLineDistanceVec4(dataOffset + c * 2).xy;
 
-										if(filterDist < maxDistance && filterDist >= minDistance) {
-											int colorOffset = dataOffset + numColors * 2 + c * 3;
-											assignedColor = vec3(
-												fetchLineDistanceFloat(colorOffset),
-												fetchLineDistanceFloat(colorOffset + 1),
-												fetchLineDistanceFloat(colorOffset + 2)
-											);
+										if(filterDist < distRange.y && filterDist >= distRange.x) {
+											assignedColor = fetchLineDistanceVec4(dataOffset + c * 2 + 1).rgb;
 											minLineDistanceSq = filterDistSq;
 											minLineDistance = filterDist;
 											olderColor = assignedColor;

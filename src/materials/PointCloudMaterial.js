@@ -55,13 +55,13 @@ export class PointCloudMaterial extends RawShaderMaterial {
 		this.clipTetrahedralBoxes = [];
 
 		this.lineDistanceFilters = [];
-		// R32F DataTexture storing packed float arrays (ranges, colors, line vertices) for line distance filters
-
+		// RGBA32F DataTexture (power-of-2 width 2048) storing packed vec4 texels for line distance filters:
+		// per filter: numColors * [vec4(minD, maxD, 0, 0), vec4(r, g, b, 0)] + numVertices * [vec4(x, y, z, 0)]
 		this.lineDistanceFiltersTexture = new DataTexture(
-			new Float32Array(1),
+			new Float32Array(2048 * 4),
+			2048,
 			1,
-			1,
-			RedFormat,
+			RGBAFormat,
 			FloatType
 		);
 		this.lineDistanceFiltersTexture.minFilter = NearestFilter;
@@ -750,47 +750,70 @@ export class PointCloudMaterial extends RawShaderMaterial {
 		this.uniforms.uLineDistanceRenderersCount.value = activeFilters.length;//js data version of unifirms, HOW mANY
 		this.lineDistanceFilters = activeFilters;
 
-		// Flatten all active filters' float_filter_values into a single R32F DataTexture
-		// and record per-filter metadata: [operator, numVertices, floatOffset, numRanges]
-		const flatFloats = [];//data
+		// Pack all active filters into an RGBA32F DataTexture (power-of-2 width 2048):
+		// per filter: numColors * [vec4(minD, maxD, 0, 0), vec4(r, g, b, 0)] + numVertices * [vec4(x, y, z, 0)]
+		let totalTexels = 0;
+		let floatChecksum = 0;
 		const meta = [];
 
-		for (let i = 0;i < activeFilters.length;i++) {
+		for (let i = 0; i < activeFilters.length; i++) {
 			const filter = activeFilters[i];
-			const floatOffset = flatFloats.length;
-			const vals = filter.float_filter_values || [];
-			for (let j = 0;j < vals.length;j++) {
-				flatFloats.push(vals[j]);
-			}
-
+			const texelOffset = totalTexels;
 			const fl = (filter.filterList && filter.filterList.length > 0) ? filter.filterList[0] : null;
 			const operator = fl ? fl[0] : 0;
 			const numVertices = fl ? fl[1] : 0;
 			const numRanges = fl ? fl[3] : 0;
-			meta.push(operator, numVertices, floatOffset, numRanges);
+			meta.push(operator, numVertices, texelOffset, numRanges);
+			totalTexels += numRanges * 2 + numVertices;
+
+			const vals = filter.float_filter_values || [];
+			for (let j = 0; j < vals.length; j++) {
+				floatChecksum += vals[j] * (j + 1);
+			}
 		}
 
-
-		//as now is handled as a mixed filter, no new uniform. Actually is only a single filter
-		// this.uniforms.lineDistanceRenderers.value = meta;//actual filter, they should be fewer
-
-		// Lightweight signature across versions & floats so moving/inserting/removing any vertex triggers texture re-upload
-		let floatChecksum = 0;
-		for (let k = 0; k < flatFloats.length; k++) {
-			floatChecksum += flatFloats[k] * (k + 1);
-		}
 		const versions = activeFilters.map(f => f._dataVersion || 0).join(',');
-		const dataKey = `${activeFilters.length}|${flatFloats.length}|${versions}|${meta.join(',')}|${floatChecksum}`;
+		const dataKey = `${activeFilters.length}|${totalTexels}|${versions}|${meta.join(',')}|${floatChecksum}`;
 		if (dataKey !== this._lineDistanceDataKey) {
 			this._lineDistanceDataKey = dataKey;
 
-			const maxTexWidth = 2048;
-			const totalFloats = Math.max(1, flatFloats.length);
-			const width = Math.min(totalFloats, maxTexWidth);
-			const height = Math.ceil(totalFloats / width);
-			const texData = new Float32Array(width * height);
-			if (flatFloats.length > 0) {
-				texData.set(flatFloats);
+			const width = 2048; // fixed power-of-2 for bit-shift shader indexing (& 2047, >> 11)
+			const height = Math.max(1, Math.ceil(Math.max(1, totalTexels) / width));
+			const texData = new Float32Array(width * height * 4);
+
+			let t = 0; // texel index
+			for (let i = 0; i < activeFilters.length; i++) {
+				const filter = activeFilters[i];
+				const vals = filter.float_filter_values || [];
+				const fl = (filter.filterList && filter.filterList.length > 0) ? filter.filterList[0] : null;
+				const numVertices = fl ? fl[1] : 0;
+				const numColors = fl ? fl[3] : 0;
+
+				// Interleaved range + color texels: 2 vec4 texels per range/color
+				for (let c = 0; c < numColors; c++) {
+					const rBase = t * 4;
+					texData[rBase] = vals[c * 2] ?? 0;
+					texData[rBase + 1] = vals[c * 2 + 1] ?? 0;
+					t++;
+
+					const cBase = t * 4;
+					const srcC = numColors * 2 + c * 3;
+					texData[cBase] = vals[srcC] ?? 0;
+					texData[cBase + 1] = vals[srcC + 1] ?? 0;
+					texData[cBase + 2] = vals[srcC + 2] ?? 0;
+					t++;
+				}
+
+				// Vertex texels: 1 vec4 texel per xyz vertex
+				const srcVStart = numColors * 5;
+				for (let v = 0; v < numVertices; v++) {
+					const vBase = t * 4;
+					const srcV = srcVStart + v * 3;
+					texData[vBase] = vals[srcV] ?? 0;
+					texData[vBase + 1] = vals[srcV + 1] ?? 0;
+					texData[vBase + 2] = vals[srcV + 2] ?? 0;
+					t++;
+				}
 			}
 
 			this.lineDistanceFiltersTexture.image = {
