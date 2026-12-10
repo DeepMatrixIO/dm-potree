@@ -21,6 +21,22 @@ const typedArrayMapping = {
 	"double": Float64Array,
 };
 
+// DataView has no getInt64/getUint64 (only BigInt variants). Read the two
+// 32-bit halves and combine into a Number, as the legacy potree.js worker did:
+// exact up to 2^53, which covers 64-bit ids and GPS-time style attributes.
+// Called via .bind(view), so `this` is the DataView.
+function getInt64(byteOffset, littleEndian) {
+	const low = this.getUint32(byteOffset + (littleEndian ? 0 : 4), littleEndian);
+	const high = this.getInt32(byteOffset + (littleEndian ? 4 : 0), littleEndian);
+	return high * 2 ** 32 + low;
+}
+
+function getUint64(byteOffset, littleEndian) {
+	const low = this.getUint32(byteOffset + (littleEndian ? 0 : 4), littleEndian);
+	const high = this.getUint32(byteOffset + (littleEndian ? 4 : 0), littleEndian);
+	return high * 2 ** 32 + low;
+}
+
 const POINT_ATTRIBUTE_TYPES = {
 	DATA_TYPE_FLOAT: {ordinal: 1, name: "float", size: 4},
 	DATA_TYPE_UINT32: {ordinal: 7, name: "uint32", size: 4},
@@ -334,11 +350,11 @@ onmessage = function (event) {
 				"int8":   view.getInt8,
 				"int16":  view.getInt16,
 				"int32":  view.getInt32,
-				// "int64":  view.getInt64,
+				"int64":  getInt64,
 				"uint8":  view.getUint8,
 				"uint16": view.getUint16,
 				"uint32": view.getUint32,
-				// "uint64": view.getUint64,
+				"uint64": getUint64,
 				"float":  view.getFloat32,
 				"double": view.getFloat64,
 			};
