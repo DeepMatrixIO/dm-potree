@@ -195,6 +195,9 @@ uniform float allVisible[2];		 // points below or above visibleRange min max, sh
 //custom colors used  for non Visible
 uniform float nonVisibleColorMin[3]; // color for values below visibleRange min. Used if allVisible[0] min is set true
 uniform float nonVisibleColorMax[3]; // color for values above visibleRange max. Used if allVisible[1] max is set to true
+//mode for the non visible color: 0 = fixed color (nonVisibleColorMin/Max), 1 = rgba, 2 = classification
+uniform float nonVisibleColorMode[1];
+vec3 resolveNonVisibleColor(vec3 fixedColor); // fwd decl, defined after getClassification()
 
 #endif
 
@@ -629,7 +632,7 @@ vec3 customIntensity() {
 			isVisible = 0;
 		}
 		// vOpacity=0.0;//set somewhere else
-		color = vec3(nonVisibleColorMax[0], nonVisibleColorMax[1], nonVisibleColorMax[2]);
+		color = resolveNonVisibleColor(vec3(nonVisibleColorMax[0], nonVisibleColorMax[1], nonVisibleColorMax[2]));
 		return color;
 	}
 
@@ -641,7 +644,7 @@ vec3 customIntensity() {
 
 		// color = vec3(allVisible[0], allVisible[1], allVisible[2]);
 		// vOpacity=0.0;//set somewhere else
-		color = vec3(nonVisibleColorMin[0], nonVisibleColorMin[1], nonVisibleColorMin[2]);
+		color = resolveNonVisibleColor(vec3(nonVisibleColorMin[0], nonVisibleColorMin[1], nonVisibleColorMin[2]));
 
 		// return vec3(0.0, 0.0, 0.0);
 		// color = vec3(0.0, 0.0, 0.0);
@@ -700,7 +703,7 @@ vec3 getElevation() {
 			isVisible = 0;
 		}
 		// vOpacity=0.0;//set somewhere else
-		color = vec3(nonVisibleColorMax[0], nonVisibleColorMax[1], nonVisibleColorMax[2]);
+		color = resolveNonVisibleColor(vec3(nonVisibleColorMax[0], nonVisibleColorMax[1], nonVisibleColorMax[2]));
 		return color;
 	}
 	if(val < visibleRange[0]) {
@@ -708,7 +711,7 @@ vec3 getElevation() {
 			isVisible = 0;
 		}
 		// vOpacity=0.0;//set somewhere else
-		color = vec3(nonVisibleColorMin[0], nonVisibleColorMin[1], nonVisibleColorMin[2]);
+		color = resolveNonVisibleColor(vec3(nonVisibleColorMin[0], nonVisibleColorMin[1], nonVisibleColorMin[2]));
 		return color;
 	}
 	// w = (world.z - visibleRange[0]) / (elevationRange[1] - elevationRange[0]);//value is scaled to range
@@ -763,6 +766,22 @@ vec4 getClassification() {
 
 	return classColor;
 }
+
+#if defined(custom_range)
+// resolves the color used for points outside visibleRange, based on nonVisibleColorMode
+vec3 resolveNonVisibleColor(vec3 fixedColor) {
+	int mode = int(nonVisibleColorMode[0] + 0.5f);
+
+	if(mode == 1) {
+		return getRGB();
+	}
+	if(mode == 2) {
+		return getClassification().rgb;
+	}
+
+	return fixedColor;
+}
+#endif
 
 vec3 getReturns() {
 
@@ -822,7 +841,7 @@ vec3 getReturnNumber() {
 			isVisible = 0;
 		}
 		// vOpacity=0.0;//set somewhere else
-		color = vec3(nonVisibleColorMax[0], nonVisibleColorMax[1], nonVisibleColorMax[2]);
+		color = resolveNonVisibleColor(vec3(nonVisibleColorMax[0], nonVisibleColorMax[1], nonVisibleColorMax[2]));
 		return color;
 	}
 
@@ -833,7 +852,7 @@ vec3 getReturnNumber() {
 		}
 
 		// vOpacity=0.0;//set somewhere else
-		color = vec3(nonVisibleColorMin[0], nonVisibleColorMin[1], nonVisibleColorMin[2]);
+		color = resolveNonVisibleColor(vec3(nonVisibleColorMin[0], nonVisibleColorMin[1], nonVisibleColorMin[2]));
 
 		// return vec3(0.0, 0.0, 0.0);
 		// color = vec3(0.0, 0.0, 0.0);
@@ -1052,7 +1071,7 @@ vec3 customRangeRendering() {
 			isVisible = 0;
 		}
 		// vOpacity=0.0;//set somewhere else
-		color = vec3(nonVisibleColorMax[0], nonVisibleColorMax[1], nonVisibleColorMax[2]);
+		color = resolveNonVisibleColor(vec3(nonVisibleColorMax[0], nonVisibleColorMax[1], nonVisibleColorMax[2]));
 		return color;
 	}
 
@@ -1064,7 +1083,7 @@ vec3 customRangeRendering() {
 
 		// color = vec3(allVisible[0], allVisible[1], allVisible[2]);
 		// vOpacity=0.0;//set somewhere else
-		color = vec3(nonVisibleColorMin[0], nonVisibleColorMin[1], nonVisibleColorMin[2]);
+		color = resolveNonVisibleColor(vec3(nonVisibleColorMin[0], nonVisibleColorMin[1], nonVisibleColorMin[2]));
 		return color;
 		// return vec3(0.0, 0.0, 0.0);
 		// color = vec3(0.0, 0.0, 0.0);
