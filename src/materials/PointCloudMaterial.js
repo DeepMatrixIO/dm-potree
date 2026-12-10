@@ -298,6 +298,7 @@ export class PointCloudMaterial extends RawShaderMaterial {
 			visibleRange: {type: 'fv', value: [0.1, 0.9]},//a visible subset of the gradient to be displayed, i.e.  GRADIENT MIN [ ... ,visibleRange[0] ,...,visibleRange[1]   , ...] Gradient MAX value
 			nonVisibleColorMin: {type: 'fv', value: [0.5, 0.5, 0.5]},//a color to be used for non visible points
 			nonVisibleColorMax: {type: 'fv', value: [0.5, 0.5, 0.5]},//a color to be used for non visible points
+			nonVisibleColorMode: {type: 'fv', value: [0.0]},//0 = fixed color (nonVisibleColorMin/Max), 1 = rgba, 2 = classification
 			allVisible: {type: 'fv', value: [1.0, 1.0]},//a boolean to set if points above or below visibleRange are visible or not
 			// minMaxRange: {type: 'fv', value: [0.0, 1.0]},//Custom Min mac
 			//min max range
@@ -1468,6 +1469,14 @@ export class PointCloudMaterial extends RawShaderMaterial {
 	set nonVisibleColorMin(value) {
 		//add checkups on color
 		this.customUniforms.nonVisibleColorMin.value = value;
+	}
+
+	get nonVisibleColorMode() {
+		return this.customUniforms.nonVisibleColorMode.value[0];
+	}
+
+	set nonVisibleColorMode(value) {
+		this.customUniforms.nonVisibleColorMode.value = [value];
 	}
 
 
