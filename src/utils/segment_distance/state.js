@@ -17,6 +17,8 @@ export const SEGMENT_DISTANCE_LIMIT_MAX_SEGS = 256;
  * @param {number} [options.minDistance=0]
  * @param {number} [options.maxSegmentsPerNode=64]
  * @param {number} [options.gridCellSize] default: the last threshold, at least 1 m
+ * @param {boolean} [options.overlay=false] keep the active colour mode and recolour only
+ *   points inside a threshold (the safe colour is then unused)
  * @param {number} version
  */
 export function createSegmentDistanceState(options, version) {
@@ -27,6 +29,7 @@ export function createSegmentDistanceState(options, version) {
 		minDistance = 0,
 		maxSegmentsPerNode = SEGMENT_DISTANCE_DEFAULT_MAX_SEGS,
 		gridCellSize,
+		overlay = false,
 	} = options;
 
 	if (!segments || segments.length % 6 !== 0) {
@@ -59,6 +62,7 @@ export function createSegmentDistanceState(options, version) {
 		colorUniform,
 		minDistance,
 		maxSegmentsPerNode: maxSegs,
+		overlay: !!overlay,
 		version,
 		grid: segs.length > 0 ? new SegmentGrid(segs, cellSize) : null,
 	};

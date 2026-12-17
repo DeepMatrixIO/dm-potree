@@ -839,11 +839,15 @@ export class PointCloudMaterial extends RawShaderMaterial {
 	 *   nodes needing more fall back to their lower-bound band
 	 * @param {number} [options.version] bump to invalidate per-node caches; auto-incremented when omitted
 	 * @param {number} [options.gridCellSize] XY grid cell, m; default the last threshold, at least 1
+	 * @param {boolean} [options.overlay=false] overlay on the active colour mode instead of
+	 *   replacing it: only points inside a threshold are recoloured, the rest keep their colour.
+	 *   No need to set activeAttributeName.
 	 */
 	setSegmentDistance(options) {
 		if (options === null || options === undefined) {
 			this.segmentDistance = null;
 			this._segmentDistanceVersion++;
+			this.setSegmentDistanceOverlayDefine(false);
 		} else {
 			let version = options.version;
 			if (version === undefined || version === null) {
@@ -857,12 +861,25 @@ export class PointCloudMaterial extends RawShaderMaterial {
 				this.setCustomDefine("segment_distance_max_segs", maxSegs);
 				this.updateShaderSource();
 			}
+			this.setSegmentDistanceOverlayDefine(this.segmentDistance.overlay);
 		}
 
 		this.dispatchEvent({
 			type: 'material_property_changed',
 			target: this,
 		});
+	}
+
+	setSegmentDistanceOverlayDefine(on) {
+		if (on === this.customDefines.has("segment_distance_overlay")) {
+			return;
+		}
+		if (on) {
+			this.setCustomDefine("segment_distance_overlay", 1);
+		} else {
+			this.removeCustomDefine("segment_distance_overlay");
+		}
+		this.updateShaderSource();
 	}
 
 	//always set define variables before updating the shader code, but can be set here

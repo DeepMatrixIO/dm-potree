@@ -582,9 +582,15 @@ const _segDistIdentity = new Matrix4();
 const SEGMENT_DISTANCE_NO_DATA_COLORS = new Float32Array(27).fill(0.5);
 let _segDistWarnedOverflow = false;
 
+/** Whether this draw colours by segment distance: the full mode, or the overlay. */
+function segmentDistanceOn(material) {
+	return material.activeAttributeName === SEGMENT_DISTANCE_MODE
+		|| !!(material.segmentDistance && material.segmentDistance.overlay);
+}
+
 /** The segment-distance state that applies to this draw, or null when the mode is off. */
 function activeSegmentDistance(material, octree) {
-	if (material.activeAttributeName !== SEGMENT_DISTANCE_MODE) {
+	if (!segmentDistanceOn(material)) {
 		return null;
 	}
 	// Some passes draw with a copy of the material; fall back to the octree's.
@@ -953,7 +959,7 @@ export class Renderer {
 
 		let mat4holder = new Float32Array(16);
 
-		const segmentDistanceModeOn = material.activeAttributeName === SEGMENT_DISTANCE_MODE;
+		const segmentDistanceModeOn = segmentDistanceOn(material);
 		const segmentDistance = activeSegmentDistance(material, octree);
 		const segmentDistanceResolver = segmentDistance
 			? (material.segmentDistanceResolver || octree.material.segmentDistanceResolver)
@@ -2183,7 +2189,7 @@ export class Renderer {
 
 			//////////////////////////////////
 			// segment_distance colour mode: thresholds, colours, minDistance (per node: see renderNodes)
-			if (material.activeAttributeName === SEGMENT_DISTANCE_MODE) {
+			if (segmentDistanceOn(material)) {
 				const state = activeSegmentDistance(material, octree);
 				const lThresholds = shader.uniformLocations["uSegDistThresholds[0]"];
 				const lColors = shader.uniformLocations["uSegDistColors[0]"];

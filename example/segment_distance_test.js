@@ -204,9 +204,12 @@ async function viewerChecks() {
 	// Frame time, mode off.
 	const off = await timeFrames(viewer, 60);
 
-	const maxSegmentsPerNode = Number(new URLSearchParams(location.search).get("maxSegs")) || 64;
-	pc.material.setSegmentDistance({segments, thresholds: THRESHOLDS, colors: COLORS, minDistance: 0.5, maxSegmentsPerNode});
-	pc.material.activeAttributeName = SEGMENT_DISTANCE_MODE;
+	const query = new URLSearchParams(location.search);
+	const maxSegmentsPerNode = Number(query.get("maxSegs")) || 64;
+	// ?overlay=1: keep the cloud's own colouring, recolour only points within a threshold.
+	const overlay = query.get("overlay") === "1";
+	pc.material.setSegmentDistance({segments, thresholds: THRESHOLDS, colors: COLORS, minDistance: 0.5, maxSegmentsPerNode, overlay});
+	if (!overlay) pc.material.activeAttributeName = SEGMENT_DISTANCE_MODE;
 
 	const errors = [];
 	const onError = (e) => errors.push(String(e.message || e.reason || e));

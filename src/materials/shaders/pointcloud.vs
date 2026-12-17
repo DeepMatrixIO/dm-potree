@@ -285,7 +285,9 @@ float fetchLineDistanceFloat(int idx) {
 // so 32-bit floats stay precise. uDistNodeBand >= 0 colours the whole node
 // (the CPU node check settled it); -1 measures each point.
 // Rules match bandAt() in src/utils/segment_distance/bands.js.
-#if defined(color_type_segment_distance)
+// segment_distance_overlay: keep the active colour mode and recolour only
+// points inside a threshold (see the end of getColor()).
+#if defined(color_type_segment_distance) || defined(segment_distance_overlay)
 #ifndef segment_distance_max_segs
 #define segment_distance_max_segs 64
 #endif
@@ -1248,6 +1250,15 @@ vec3 getColor() {
 	color = getSegmentDistanceColor();
 #else
 	color = getExtra();
+#endif
+
+#if defined(segment_distance_overlay) && !defined(color_type_segment_distance)
+	{
+		int sdBand = getSegmentDistanceBand();
+		if(sdBand < uSegDistThresholdCount) {
+			color = uSegDistColors[sdBand];
+		}
+	}
 #endif
 
 	if(backfaceCulling && applyBackfaceCulling()) {
