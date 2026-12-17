@@ -50,6 +50,7 @@
 		"dev": "npm run build:module && vite --port 5200 --open",
 		"dev_tests": "npm run build:module && vite --port 5200 --open /feature_test.html",
 		"dev_tests:src": "vite --port 5200 --open /feature_test.html",
+		"test": "node --test test/*.test.js",
 		"check:imports": "node scripts/check-missing-imports.mjs --scope src --allow Potree,viewer",
 		"check:imports:all": "node scripts/check-missing-imports.mjs --scope all --allow Potree,viewer"
 	},

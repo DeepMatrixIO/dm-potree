@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+	<meta charset="utf-8">
+	<title>segment_distance colour mode checks</title>
+	<link rel="stylesheet" type="text/css" href="./potree.css">
+	<style>
+		html, body { margin: 0; height: 100%; font: 13px monospace; }
+		#potree_render_area { position: absolute; inset: 0 0 0 420px; }
+		#report { position: absolute; top: 0; left: 0; bottom: 0; width: 420px; overflow: auto; padding: 8px; box-sizing: border-box; white-space: pre-wrap; background: #111; color: #ddd; }
+		.pass { color: #6f6; } .fail { color: #f66; }
+	</style>
+</head>
+<body>
+	<!-- Run with: npm run dev_tests:src, then open /segment_distance_test.html
+	     Results are also on window.__segmentDistanceResults. -->
+	<div id="report">running…</div>
+	<div id="potree_render_area"></div>
+	<script type="module" src="./example/segment_distance_test.js"></script>
+</body>
+</html>

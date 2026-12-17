@@ -280,6 +280,70 @@ float fetchLineDistanceFloat(int idx) {
 }
 #endif
 
+// segment_distance colour mode: band by distance to 3D segments.
+// Segments arrive per node, in the node's local frame (same as `position`),
+// so 32-bit floats stay precise. uDistNodeBand >= 0 colours the whole node
+// (the CPU node check settled it); -1 measures each point.
+// Rules match bandAt() in src/utils/segment_distance/bands.js.
+#if defined(color_type_segment_distance)
+#ifndef segment_distance_max_segs
+#define segment_distance_max_segs 64
+#endif
+#define SEGMENT_DISTANCE_MAX_BANDS 8
+uniform float uSegDistThresholds[SEGMENT_DISTANCE_MAX_BANDS];
+uniform int uSegDistThresholdCount;
+uniform vec3 uSegDistColors[SEGMENT_DISTANCE_MAX_BANDS + 1];
+uniform float uSegDistMinDistance;
+uniform vec3 uSegDistSegments[2 * segment_distance_max_segs];
+uniform int uSegDistSegmentCount;
+uniform int uDistNodeBand;
+
+float segmentDistanceSq(vec3 p, vec3 a, vec3 b) {
+	vec3 ab = b - a;
+	float len2 = dot(ab, ab);
+	float t = len2 > 0.0f ? clamp(dot(p - a, ab) / len2, 0.0f, 1.0f) : 0.0f;
+	vec3 d = p - (a + t * ab);
+	return dot(d, d);
+}
+
+int getSegmentDistanceBand() {
+	if(uDistNodeBand >= 0) {
+		return uDistNodeBand;
+	}
+	float minSq = uSegDistMinDistance * uSegDistMinDistance;
+	float best = -1.0f;
+	for(int i = 0; i < segment_distance_max_segs; i++) {
+		if(i >= uSegDistSegmentCount) {
+			break;
+		}
+		float d2 = segmentDistanceSq(position, uSegDistSegments[2 * i], uSegDistSegments[2 * i + 1]);
+		if(d2 < minSq) {
+			continue; // closer than minDistance: skipped for this point
+		}
+		if(best < 0.0f || d2 < best) {
+			best = d2;
+		}
+	}
+	if(best < 0.0f) {
+		return uSegDistThresholdCount;
+	}
+	for(int i = 0; i < SEGMENT_DISTANCE_MAX_BANDS; i++) {
+		if(i >= uSegDistThresholdCount) {
+			break;
+		}
+		float t = uSegDistThresholds[i];
+		if(best <= t * t) {
+			return i; // on a threshold: the more dangerous band
+		}
+	}
+	return uSegDistThresholdCount;
+}
+
+vec3 getSegmentDistanceColor() {
+	return uSegDistColors[getSegmentDistanceBand()];
+}
+#endif
+
 uniform float size;
 uniform float minSize;
 uniform float maxSize;
@@ -1180,6 +1244,8 @@ vec3 getColor() {
 	color = getCompositeColor();
 #elif defined color_type_matcap
 	color = getMatcap();
+#elif defined color_type_segment_distance
+	color = getSegmentDistanceColor();
 #else
 	color = getExtra();
 #endif

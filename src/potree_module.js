@@ -73,6 +73,19 @@ export {extractZAtXY, extractZBatchAtXY, extractZAtXYPoints, extractZHistogramAt
 export {ProfileFakeOctree} from "./viewer/profile.js";
 export {ScreenBoxSelectTool} from "./utils/ScreenBoxSelectTool.js";
 export {SpotLightHelper} from "./utils/SpotLightHelper.js";
+export {
+	SEGMENT_DISTANCE_MODE,
+	SEGMENT_DISTANCE_MAX_BANDS,
+	SEGMENT_DISTANCE_DEFAULT_MAX_SEGS,
+	SEGMENT_DISTANCE_LIMIT_MAX_SEGS,
+	bandAt,
+	bandOfDistance,
+	nearestDistanceSq,
+	SegmentGrid,
+	createSegmentDistanceState,
+	defaultSegmentDistanceResolver,
+	resolveNodeSegments,
+} from "./utils/segment_distance/index.js";
 export {TransformationTool} from "./utils/TransformationTool.js";
 export {Volume,SphereVolume} from "./utils/Volume.js";
 export {TetrahedralBoxVolume, TetrahedralVolume} from "./utils/TetrahedralBoxVolume.js";

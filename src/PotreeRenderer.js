@@ -6,6 +6,8 @@ import {PointCloudTree} from "./PointCloudTree.js";
 import {ClipTask, ElevationGradientRepeat, PointSizeType} from "./defines.js";
 import {FilterConstListType, FilterIntType} from "./utils/FilterConsts.js";
 import {PointCloudFilterList} from "./utils/Filter.js";
+import {Vector3} from "three";
+import {SEGMENT_DISTANCE_MODE} from "./utils/segment_distance/index.js";
 // import {LuminanceAlphaFormat, LuminanceFormat} from 'three';//deprecated since 152
 // import {RGFormat as LuminanceAlphaFormat, RedFormat as LuminanceFormat} from 'three';// TODO replace for the proper vaRIABLES AND gl.
 // import {RGFormat , RedFormat } from 'three';// TODO replace for the proper vaRIABLES AND gl.
@@ -569,6 +571,106 @@ class WebGLBuffer {
 
 };
 
+//////////////////////////////////////////////////////////////////////////////
+// segment_distance colour mode helpers
+
+const _segDistCenter = new Vector3();
+const _segDistA = new Vector3();
+const _segDistB = new Vector3();
+const _segDistInv = new Matrix4();
+const _segDistIdentity = new Matrix4();
+const SEGMENT_DISTANCE_NO_DATA_COLORS = new Float32Array(27).fill(0.5);
+let _segDistWarnedOverflow = false;
+
+/** The segment-distance state that applies to this draw, or null when the mode is off. */
+function activeSegmentDistance(material, octree) {
+	if (material.activeAttributeName !== SEGMENT_DISTANCE_MODE) {
+		return null;
+	}
+	// Some passes draw with a copy of the material; fall back to the octree's.
+	return material.segmentDistance || (octree.material && octree.material.segmentDistance) || null;
+}
+
+function sameMatrix(cached, elements) {
+	for (let i = 0;i < 16;i++) {
+		if (cached[i] !== elements[i]) {
+			return false;
+		}
+	}
+	return true;
+}
+
+/**
+ * Per-node resolution (band, local segments), cached on the node by state and
+ * version, and recomputed if the node's world matrix changed.
+ */
+function resolveSegmentDistanceNode(octree, node, state, resolver) {
+	const sceneMatrix = node.sceneNode ? node.sceneNode.matrixWorld : _segDistIdentity;
+	const cached = node._segmentDistance;
+	if (cached && cached.state === state && cached.version === state.version
+		&& sameMatrix(cached.matrix, sceneMatrix.elements)) {
+		return cached;
+	}
+
+	const sphere = node.getBoundingSphere ? node.getBoundingSphere() : node.boundingSphere;
+	let center, radius;
+	if (sphere) {
+		_segDistCenter.copy(sphere.center).applyMatrix4(octree.matrixWorld);
+		center = [_segDistCenter.x, _segDistCenter.y, _segDistCenter.z];
+		radius = sphere.radius * octree.matrixWorld.getMaxScaleOnAxis();
+	} else {
+		_segDistCenter.setFromMatrixPosition(sceneMatrix);
+		center = [_segDistCenter.x, _segDistCenter.y, _segDistCenter.z];
+		radius = Infinity;
+	}
+
+	const res = resolver(node, {center, radius, state, octree});
+	let band = res.band;
+	let count = 0;
+	let local = null;
+
+	if (band < 0) {
+		const indices = res.indices || [];
+		if (indices.length > state.maxSegmentsPerNode) {
+			// A custom resolver returned more than the shader holds: be conservative.
+			if (!_segDistWarnedOverflow) {
+				_segDistWarnedOverflow = true;
+				console.warn(`segment_distance: resolver returned ${indices.length} segments for a node (max ${state.maxSegmentsPerNode}); colouring it as band 0`);
+			}
+			band = 0;
+		} else {
+			// Into the node's local frame, the frame of `position` in the shader.
+			_segDistInv.copy(sceneMatrix).invert();
+			const segs = state.segments;
+			count = indices.length;
+			local = new Float32Array(count * 6);
+			for (let k = 0;k < count;k++) {
+				const o = indices[k] * 6;
+				_segDistA.set(segs[o], segs[o + 1], segs[o + 2]).applyMatrix4(_segDistInv);
+				_segDistB.set(segs[o + 3], segs[o + 4], segs[o + 5]).applyMatrix4(_segDistInv);
+				local[k * 6 + 0] = _segDistA.x;
+				local[k * 6 + 1] = _segDistA.y;
+				local[k * 6 + 2] = _segDistA.z;
+				local[k * 6 + 3] = _segDistB.x;
+				local[k * 6 + 4] = _segDistB.y;
+				local[k * 6 + 5] = _segDistB.z;
+			}
+		}
+	}
+
+	const resolved = {
+		state,
+		version: state.version,
+		matrix: Float64Array.from(sceneMatrix.elements),
+		band,
+		count,
+		local,
+		capped: !!res.capped,
+	};
+	node._segmentDistance = resolved;
+	return resolved;
+}
+
 export class Renderer {
 
 	constructor(threeRenderer) {
@@ -851,6 +953,12 @@ export class Renderer {
 
 		let mat4holder = new Float32Array(16);
 
+		const segmentDistanceModeOn = material.activeAttributeName === SEGMENT_DISTANCE_MODE;
+		const segmentDistance = activeSegmentDistance(material, octree);
+		const segmentDistanceResolver = segmentDistance
+			? (material.segmentDistanceResolver || octree.material.segmentDistanceResolver)
+			: null;
+
 		let i = 0;
 		//nodes are rendered
 		//world matrix transformation is received from the node.sceneNode.matrixWorld
@@ -984,6 +1092,23 @@ export class Renderer {
 			}
 			//end of clipPolygons
 			///////////////////////////////////////
+
+			{ // segment_distance colour mode: per-node band and node-local segments
+				if (segmentDistance) {
+					const resolved = resolveSegmentDistanceNode(octree, node, segmentDistance, segmentDistanceResolver);
+					shader.setUniform1i("uDistNodeBand", resolved.band);
+					shader.setUniform1i("uSegDistSegmentCount", resolved.count);
+					if (resolved.count > 0) {
+						const lSegments = shader.uniformLocations["uSegDistSegments[0]"];
+						if (lSegments) {
+							gl.uniform3fv(lSegments, resolved.local);
+						}
+					}
+				} else if (segmentDistanceModeOn) {
+					shader.setUniform1i("uDistNodeBand", 0);
+					shader.setUniform1i("uSegDistSegmentCount", 0);
+				}
+			}
 
 
 			//shader.setUniformMatrix4("modelMatrix", world);
@@ -2054,6 +2179,25 @@ export class Renderer {
 				// }
 				// shader.setUniform1i('uLineDistanceRenderersCount', material.uniforms.uLineDistanceRenderersCount.value);
 				shader.setUniform1i('uLineDistanceTexWidth', material.uniforms.uLineDistanceTexWidth.value);
+			}
+
+			//////////////////////////////////
+			// segment_distance colour mode: thresholds, colours, minDistance (per node: see renderNodes)
+			if (material.activeAttributeName === SEGMENT_DISTANCE_MODE) {
+				const state = activeSegmentDistance(material, octree);
+				const lThresholds = shader.uniformLocations["uSegDistThresholds[0]"];
+				const lColors = shader.uniformLocations["uSegDistColors[0]"];
+				if (state) {
+					if (lThresholds) gl.uniform1fv(lThresholds, state.thresholdUniform);
+					if (lColors) gl.uniform3fv(lColors, state.colorUniform);
+					shader.setUniform1i("uSegDistThresholdCount", state.thresholds.length);
+					shader.setUniform1f("uSegDistMinDistance", state.minDistance);
+				} else {
+					// No data yet: every point grey.
+					if (lColors) gl.uniform3fv(lColors, SEGMENT_DISTANCE_NO_DATA_COLORS);
+					shader.setUniform1i("uSegDistThresholdCount", 0);
+					shader.setUniform1f("uSegDistMinDistance", 0);
+				}
 			}
 
 

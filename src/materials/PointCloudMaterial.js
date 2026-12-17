@@ -14,6 +14,8 @@ import {PointCloudFilterList} from "../utils/Filter.js";
 import {FilterConstListType, FilterIntType, FilterOperationType, FilterRenderOperationType} from "../utils/FilterConsts.js";
 import {ClassificationScheme} from "./ClassificationScheme.js";
 import {Gradients} from "./Gradients.js";
+import {defaultSegmentDistanceResolver} from "../utils/segment_distance/resolver.js";
+import {SEGMENT_DISTANCE_DEFAULT_MAX_SEGS, createSegmentDistanceState} from "../utils/segment_distance/state.js";
 
 
 export class PointCloudMaterial extends RawShaderMaterial {
@@ -261,6 +263,15 @@ export class PointCloudMaterial extends RawShaderMaterial {
 
 		//2dTexture to store lineDistance filter values, overriding uniforms capacity
 		this.vectorTexture = [];
+
+		// segment_distance colour mode (activeAttributeName = 'segment_distance').
+		// State is set with setSegmentDistance(); the renderer uploads the
+		// uniforms and asks segmentDistanceResolver(node, ctx) which segments
+		// each node needs. Replace the resolver to change the node check.
+		this.segmentDistance = null;
+		this.segmentDistanceResolver = defaultSegmentDistanceResolver;
+		this._segmentDistanceVersion = 0;
+		this.setCustomDefine("segment_distance_max_segs", SEGMENT_DISTANCE_DEFAULT_MAX_SEGS);
 
 
 		this.classification = ClassificationScheme.DEFAULT;
@@ -809,6 +820,50 @@ export class PointCloudMaterial extends RawShaderMaterial {
 		}
 	}
 
+
+	/**
+	 * Data for the `segment_distance` colour mode, which bands points by
+	 * distance to 3D line segments. Select the mode with
+	 * `material.activeAttributeName = 'segment_distance'`. Pass null to clear.
+	 *
+	 * Band = index of the first threshold with distance <= threshold; past the
+	 * last threshold is the safe band (colour index thresholds.length).
+	 * Segments closer to a point than minDistance are skipped for that point.
+	 *
+	 * @param {object|null} options
+	 * @param {Float64Array|number[]} options.segments world coordinates, flat [ax, ay, az, bx, by, bz, ...]
+	 * @param {number[]} options.thresholds 1..8 ascending distances, m
+	 * @param {Array} options.colors thresholds.length + 1 colours in 0..1, the last for safe
+	 * @param {number} [options.minDistance=0]
+	 * @param {number} [options.maxSegmentsPerNode=64] shader array size (recompiles when changed);
+	 *   nodes needing more fall back to their lower-bound band
+	 * @param {number} [options.version] bump to invalidate per-node caches; auto-incremented when omitted
+	 * @param {number} [options.gridCellSize] XY grid cell, m; default the last threshold, at least 1
+	 */
+	setSegmentDistance(options) {
+		if (options === null || options === undefined) {
+			this.segmentDistance = null;
+			this._segmentDistanceVersion++;
+		} else {
+			let version = options.version;
+			if (version === undefined || version === null) {
+				version = this._segmentDistanceVersion + 1;
+			}
+			this.segmentDistance = createSegmentDistanceState(options, version);
+			this._segmentDistanceVersion = version;
+
+			const maxSegs = this.segmentDistance.maxSegmentsPerNode;
+			if (this.customDefines.get("segment_distance_max_segs") !== maxSegs) {
+				this.setCustomDefine("segment_distance_max_segs", maxSegs);
+				this.updateShaderSource();
+			}
+		}
+
+		this.dispatchEvent({
+			type: 'material_property_changed',
+			target: this,
+		});
+	}
 
 	//always set define variables before updating the shader code, but can be set here
 	//here filters set as both spatial an logical filters
