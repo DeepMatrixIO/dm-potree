@@ -18,5 +18,6 @@ export {
 	SEGMENT_DISTANCE_DEFAULT_MAX_SEGS,
 	SEGMENT_DISTANCE_LIMIT_MAX_SEGS,
 	createSegmentDistanceState,
+	levelForSpacing,
 } from './state.js';
 export {createSegmentDistanceStats} from './stats.js';

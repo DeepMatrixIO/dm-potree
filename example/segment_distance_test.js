@@ -233,7 +233,9 @@ async function viewerChecks() {
 	const overlay = query.get("overlay") === "1";
 	// ?simplify=0.02: merge nearly straight runs (see simplifyTolerance).
 	const simplifyTolerance = Number(query.get("simplify")) || 0;
-	pc.material.setSegmentDistance({segments, thresholds: THRESHOLDS, colors: COLORS, minDistance: 0.5, maxSegmentsPerNode, simplifyTolerance, overlay});
+	// ?coarse=0.1: coarsest tolerance for nodes with sparse points (see coarseSimplifyTolerance).
+	const coarseSimplifyTolerance = Math.max(simplifyTolerance, Number(query.get("coarse")) || 0);
+	pc.material.setSegmentDistance({segments, thresholds: THRESHOLDS, colors: COLORS, minDistance: 0.5, maxSegmentsPerNode, simplifyTolerance, coarseSimplifyTolerance, overlay});
 	if (!overlay) pc.material.activeAttributeName = SEGMENT_DISTANCE_MODE;
 
 	const errors = [];

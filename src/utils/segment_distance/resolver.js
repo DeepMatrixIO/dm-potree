@@ -10,6 +10,7 @@
 
 import {bandOfDistance, pointSegmentDistanceSq} from './bands.js';
 import {boxSegmentRange} from './box.js';
+import {levelForSpacing} from './state.js';
 
 /** Resolution of one node. */
 // {band: number, indices: number[], capped: boolean}
@@ -112,16 +113,26 @@ export function resolveOctantBands(box, state) {
 	return bands;
 }
 
-/** The `segmentDistanceResolver(node, ctx)` hook the renderer calls by default. */
+/**
+ * The `segmentDistanceResolver(node, ctx)` hook the renderer calls by default.
+ * Measures against the precision level for the node's point spacing
+ * (ctx.spacing); returned indices are into state.allSegments.
+ */
 export function defaultSegmentDistanceResolver(node, ctx) {
+	const level = levelForSpacing(ctx.state, ctx.spacing || 0);
+	const state = level === ctx.state.levels[0] ? ctx.state : {...ctx.state, segments: level.segments, grid: level.grid};
 	const box = ctx.box || null;
-	const res = resolveNodeSegments(ctx.center, ctx.radius, ctx.state, box);
-	if (res.band >= 0 || !box) {
+	const res = resolveNodeSegments(ctx.center, ctx.radius, state, box);
+	if (res.band >= 0) {
 		return res;
 	}
+	const toAll = (i) => level.first + i;
+	if (!box) {
+		return {...res, indices: res.indices.map(toAll)};
+	}
 	// Octants that settle to one band skip the per-point loop in the shader.
-	const octantBands = resolveOctantBands(box, ctx.state);
-	const indices = octantBands.every((b) => b >= 0) ? [] : res.indices;
+	const octantBands = resolveOctantBands(box, state);
+	const indices = octantBands.every((b) => b >= 0) ? [] : res.indices.map(toAll);
 	return {...res, indices, octantBands};
 }
 

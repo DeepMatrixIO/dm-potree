@@ -9,6 +9,8 @@ import {
 	nearestDistanceSq,
 	resolveNodeSegments,
 	resolveOctantBands,
+	defaultSegmentDistanceResolver,
+	levelForSpacing,
 	SegmentGrid,
 } from '../src/utils/segment_distance/index.js';
 
@@ -193,6 +195,33 @@ test('every point in a settled octant has that octant band', () => {
 		}
 	}
 	assert.ok(settled > 0);
+});
+
+test('coarse nodes use a coarser precision level, fine nodes the finest', () => {
+	const a = 600, L = 100, n = 100, segs = [];
+	const z = (x) => a * Math.cosh((x - L / 2) / a) - a;
+	for (let i = 0;i < n - 1;i++) {
+		const x0 = L * i / (n - 1), x1 = L * (i + 1) / (n - 1);
+		segs.push(x0, 0, z(x0), x1, 0, z(x1));
+	}
+	const state = createSegmentDistanceState({
+		segments: segs, thresholds: T, colors: COLORS, simplifyTolerance: 0.02, coarseSimplifyTolerance: 0.1,
+	}, 1);
+	assert.deepEqual(state.levels.map((l) => l.tolerance), [0.02, 0.04, 0.08, 0.1]);
+	// A level is usable when its tolerance is at most a tenth of the spacing.
+	assert.equal(levelForSpacing(state, 0.05), state.levels[0]); // nothing fits: finest
+	assert.equal(levelForSpacing(state, 0.5), state.levels[1]);  // 4 cm <= 5 cm
+	assert.equal(levelForSpacing(state, 0.8), state.levels[2]);  // 8 cm <= 8 cm
+	assert.equal(levelForSpacing(state, 5), state.levels[3]);
+
+	// Every returned index is a segment of the chosen level inside allSegments.
+	const coarse = levelForSpacing(state, 5);
+	const res = defaultSegmentDistanceResolver(null, {center: [50, 0.5, 0], radius: 20, state, spacing: 5});
+	assert.equal(res.band, -1);
+	const count = coarse.segments.length / 6;
+	for (const i of res.indices) {
+		assert.ok(i >= coarse.first && i < coarse.first + count, `index ${i} outside the coarse level`);
+	}
 });
 
 test('nodes closer than minDistance always go per point', () => {

@@ -51,12 +51,12 @@ export class SegmentDistanceGpuData {
 
 	/** Uploads the state's segments and drops every node list. */
 	reset(state) {
-		const n = state.segments.length / 6;
+		const s = state.allSegments, o = state.origin;
+		const n = s.length / 6;
 		this.generation++;
 		this.cursor = 0;
 		this.ensure(2 * n);
 		const data = this.texture.image.data;
-		const s = state.segments, o = state.origin;
 		for (let i = 0;i < n;i++) {
 			const t = 8 * i;
 			data[t] = s[6 * i] - o[0];
@@ -195,7 +195,7 @@ function resolveNode(octree, node, state, gpu, resolver) {
 	}
 
 	const box = worldBox(node, octree);
-	const res = resolver(node, {center, radius, box, state, octree});
+	const res = resolver(node, {center, radius, box, spacing: nodeSpacing(node, octree), state, octree});
 	let band = res.band;
 	let indices = band < 0 ? (res.indices || []) : [];
 	if (indices.length > state.maxSegmentsPerNode) {
@@ -208,7 +208,7 @@ function resolveNode(octree, node, state, gpu, resolver) {
 		indices = [];
 	}
 
-	const list = nearestFirst(indices, center, state.segments);
+	const list = nearestFirst(indices, center, state.allSegments);
 	const indexTexel = list.indices.length > 0 ? gpu.allocate(list.indices, list.distances) : 0;
 
 	// node local → segment frame: translate(-origin) · sceneMatrix, in f64.
@@ -234,6 +234,15 @@ function resolveNode(octree, node, state, gpu, resolver) {
 	};
 	node._segmentDistance = resolved;
 	return resolved;
+}
+
+/** Typical distance between the node's points, m: the octree spacing halves per level. */
+function nodeSpacing(node, octree) {
+	const spacing = octree.pcoGeometry && octree.pcoGeometry.spacing;
+	if (!(spacing > 0) || !node.getLevel) {
+		return 0;
+	}
+	return spacing * octree.matrixWorld.getMaxScaleOnAxis() / Math.pow(2, node.getLevel());
 }
 
 /** The node's world AABB, or null when it has none. */

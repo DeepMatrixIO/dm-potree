@@ -20,6 +20,9 @@ export const SEGMENT_DISTANCE_LIMIT_MAX_SEGS = 1024;
  * @param {number} [options.gridCellSize] default: the last threshold, at least 1 m
  * @param {number} [options.simplifyTolerance=0] m; merge nearly straight runs of connected
  *   segments so big nodes stay within maxSegmentsPerNode. Distances move by at most this much
+ * @param {number} [options.coarseSimplifyTolerance=simplifyTolerance] m; largest tolerance for
+ *   coarse nodes. Nodes use the largest tolerance under a tenth of their point spacing
+ *   (see levelForSpacing), so far-zoomed nodes measure fewer segments
  * @param {boolean} [options.overlay=false] keep the active colour mode and recolour only
  *   points inside a threshold (the safe colour is then unused)
  * @param {number} version
@@ -33,6 +36,7 @@ export function createSegmentDistanceState(options, version) {
 		maxSegmentsPerNode = SEGMENT_DISTANCE_DEFAULT_MAX_SEGS,
 		gridCellSize,
 		simplifyTolerance = 0,
+		coarseSimplifyTolerance = simplifyTolerance,
 		overlay = false,
 	} = options;
 
@@ -45,6 +49,9 @@ export function createSegmentDistanceState(options, version) {
 	}
 	if (!Number.isFinite(simplifyTolerance) || simplifyTolerance < 0) {
 		throw new Error('segment_distance: simplifyTolerance must be a finite number >= 0');
+	}
+	if (!Number.isFinite(coarseSimplifyTolerance) || coarseSimplifyTolerance < simplifyTolerance) {
+		throw new Error('segment_distance: coarseSimplifyTolerance must be finite and >= simplifyTolerance');
 	}
 	const maxSegs = Math.floor(maxSegmentsPerNode);
 	if (!(maxSegs >= 1 && maxSegs <= SEGMENT_DISTANCE_LIMIT_MAX_SEGS)) {
@@ -59,9 +66,10 @@ export function createSegmentDistanceState(options, version) {
 	colorUniform.set(flattenColors(colors, n + 1));
 
 	const input = segments instanceof Float64Array ? segments : Float64Array.from(segments);
-	const segs = simplifySegments(input, simplifyTolerance);
 	const last = thresholds[n - 1];
 	const cellSize = gridCellSize > 0 ? gridCellSize : Math.max(last, 1);
+	const levels = buildLevels(input, simplifyTolerance, coarseSimplifyTolerance, cellSize);
+	const segs = levels[0].segments;
 
 	return {
 		segments: segs,
@@ -74,8 +82,56 @@ export function createSegmentDistanceState(options, version) {
 		origin: segs.length >= 3 ? [segs[0], segs[1], segs[2]] : [0, 0, 0],
 		overlay: !!overlay,
 		version,
-		grid: segs.length > 0 ? new SegmentGrid(segs, cellSize) : null,
+		grid: levels[0].grid,
+		// Precision levels, finest first; level k's segment i is allSegments segment levels[k].first + i.
+		levels,
+		allSegments: concatSegments(levels),
 	};
+}
+
+// A node may use a level whose tolerance is at most this share of its point spacing.
+const LEVEL_SPACING_SHARE = 0.1;
+
+/** The coarsest precision level whose error stays under a tenth of the node's point spacing. */
+export function levelForSpacing(state, spacing) {
+	let chosen = state.levels[0];
+	for (const level of state.levels) {
+		if (level.tolerance <= spacing * LEVEL_SPACING_SHARE) {
+			chosen = level;
+		}
+	}
+	return chosen;
+}
+
+/** Tolerances fine, doubling, then coarse; each simplified from the input. */
+function buildLevels(input, fine, coarse, cellSize) {
+	const tolerances = [fine];
+	for (let t = Math.max(fine, 0.01) * 2;t < coarse;t *= 2) {
+		tolerances.push(t);
+	}
+	if (coarse > fine) {
+		tolerances.push(coarse);
+	}
+	let first = 0;
+	return tolerances.map((tolerance) => {
+		const segments = simplifySegments(input, tolerance);
+		const level = {tolerance, segments, grid: segments.length > 0 ? new SegmentGrid(segments, cellSize) : null, first};
+		first += segments.length / 6;
+		return level;
+	});
+}
+
+function concatSegments(levels) {
+	if (levels.length === 1) {
+		return levels[0].segments;
+	}
+	const all = new Float64Array(levels.reduce((n, l) => n + l.segments.length, 0));
+	let o = 0;
+	for (const level of levels) {
+		all.set(level.segments, o);
+		o += level.segments.length;
+	}
+	return all;
 }
 
 function flattenColors(colors, count) {
