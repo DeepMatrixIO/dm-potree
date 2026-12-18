@@ -197,6 +197,23 @@ test('every point in a settled octant has that octant band', () => {
 	assert.ok(settled > 0);
 });
 
+test('octants restricted to the node list give the same bands as a full search', () => {
+	const segs = randomSegments(150, 3);
+	const state = createSegmentDistanceState({segments: segs, thresholds: T, colors: COLORS, minDistance: 0.5, maxSegmentsPerNode: 256}, 1);
+	const rng = lcg(31);
+	let compared = 0;
+	for (let n = 0;n < 300;n++) {
+		const half = 0.5 + rng() * 5;
+		const c = [rng() * 160, rng() * 160, rng() * 20];
+		const box = {min: c.map((v) => v - half), max: c.map((v) => v + half)};
+		const node = resolveNodeSegments(c, half * Math.sqrt(3), state, box);
+		if (node.band >= 0 || node.capped) continue;
+		compared++;
+		assert.deepEqual(Array.from(resolveOctantBands(box, state, node.indices)), Array.from(resolveOctantBands(box, state)), `box ${n}`);
+	}
+	assert.ok(compared > 20, `${compared} boxes compared`);
+});
+
 test('coarse nodes use a coarser precision level, fine nodes the finest', () => {
 	const a = 600, L = 100, n = 100, segs = [];
 	const z = (x) => a * Math.cosh((x - L / 2) / a) - a;

@@ -24,16 +24,19 @@ import {levelForSpacing} from './state.js';
  * @param {object} state the material's segment-distance state (see PointCloudMaterial.setSegmentDistance)
  * @param {{min: number[], max: number[]}} [box] world AABB of the node, inside the sphere:
  *   gives tighter distance ranges, so more nodes resolve to one band
+ * @param {number[]} [candidates] segments to consider instead of a grid query
  */
-export function resolveNodeSegments(center, radius, state, box = null) {
+export function resolveNodeSegments(center, radius, state, box = null, candidates = null) {
 	const {segments, thresholds, minDistance, maxSegmentsPerNode, grid} = state;
 	const safe = thresholds.length;
 	const last = thresholds[thresholds.length - 1];
 	const h = radius > 0 ? radius : 0;
 
-	const candidates = grid
-		? grid.query(center[0], center[1], h + last)
-		: allIndices(Math.floor(segments.length / 6));
+	if (!candidates) {
+		candidates = grid
+			? grid.query(center[0], center[1], h + last)
+			: allIndices(Math.floor(segments.length / 6));
+	}
 
 	const near = [];
 	let minLo = Infinity;
@@ -97,9 +100,11 @@ export function resolveNodeSegments(center, radius, state, box = null) {
 /**
  * Bands of the 8 octants of a box that needs per-point work: each is a band,
  * or -1 where the octant itself still needs per-point work. Octant o has the
- * upper half on x for bit 0, on y for bit 1, on z for bit 2.
+ * upper half on x for bit 0, on y for bit 1, on z for bit 2. `candidates`
+ * may be the box's own uncapped list: a segment it pruned is never nearest
+ * to any point of the box, so not to any point of an octant either.
  */
-export function resolveOctantBands(box, state) {
+export function resolveOctantBands(box, state, candidates = null) {
 	const mid = [0, 1, 2].map((k) => (box.min[k] + box.max[k]) / 2);
 	const half = [0, 1, 2].map((k) => (box.max[k] - box.min[k]) / 2);
 	const radius = Math.hypot(half[0], half[1], half[2]) / 2;
@@ -108,7 +113,7 @@ export function resolveOctantBands(box, state) {
 		const min = [0, 1, 2].map((k) => ((o >> k) & 1 ? mid[k] : box.min[k]));
 		const max = [0, 1, 2].map((k) => ((o >> k) & 1 ? box.max[k] : mid[k]));
 		const center = [0, 1, 2].map((k) => (min[k] + max[k]) / 2);
-		bands[o] = resolveNodeSegments(center, radius, state, {min, max}).band;
+		bands[o] = resolveNodeSegments(center, radius, state, {min, max}, candidates).band;
 	}
 	return bands;
 }
@@ -131,7 +136,7 @@ export function defaultSegmentDistanceResolver(node, ctx) {
 		return {...res, indices: res.indices.map(toAll)};
 	}
 	// Octants that settle to one band skip the per-point loop in the shader.
-	const octantBands = resolveOctantBands(box, state);
+	const octantBands = resolveOctantBands(box, state, res.capped ? null : res.indices);
 	const indices = octantBands.every((b) => b >= 0) ? [] : res.indices.map(toAll);
 	return {...res, indices, octantBands};
 }

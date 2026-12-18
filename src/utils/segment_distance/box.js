@@ -4,9 +4,7 @@
 
 import {pointSegmentDistanceSq} from './bands.js';
 
-const SEARCH_STEPS = 48;
-// Allowance for the search not landing exactly on the minimum, m. Keeps lo a lower bound.
-const LO_SLACK = 1e-6;
+const SEARCH_STEPS = 24;
 
 /**
  * @param {{min: number[], max: number[]}} box world AABB
@@ -49,8 +47,11 @@ function boxSegmentDistance(box, segments, i) {
 			t2 = lo + ratio * (hi - lo); f2 = at(t2);
 		}
 	}
+	// The minimum lies in [lo, hi]; distance is 1-Lipschitz along the segment,
+	// so it is at least the best sampled value less the bracket's length.
 	const best = Math.min(f1, f2, at(0), at(1));
-	const d = Math.sqrt(best) - LO_SLACK;
+	const length = Math.sqrt(dx * dx + dy * dy + dz * dz);
+	const d = Math.sqrt(best) - (hi - lo) * length;
 	return d > 0 ? d : 0;
 }
 
