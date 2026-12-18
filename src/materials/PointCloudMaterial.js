@@ -836,7 +836,9 @@ export class PointCloudMaterial extends RawShaderMaterial {
 	 * @param {Array} options.colors thresholds.length + 1 colours in 0..1, the last for safe
 	 * @param {number} [options.minDistance=0]
 	 * @param {number} [options.maxSegmentsPerNode=64] shader array size (recompiles when changed);
-	 *   nodes needing more fall back to their lower-bound band
+	 *   a node needing more is measured against the ones nearest it (approximate for that node)
+	 * @param {number} [options.simplifyTolerance=0] m; merge nearly straight runs of connected
+	 *   segments first, so big nodes fit. Distances move by at most this much
 	 * @param {number} [options.version] bump to invalidate per-node caches; auto-incremented when omitted
 	 * @param {number} [options.gridCellSize] XY grid cell, m; default the last threshold, at least 1
 	 * @param {boolean} [options.overlay=false] overlay on the active colour mode instead of

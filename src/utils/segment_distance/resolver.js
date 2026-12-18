@@ -12,8 +12,8 @@ import {bandOfDistance, pointSegmentDistanceSq} from './bands.js';
 /** Resolution of one node. */
 // {band: number, indices: number[], capped: boolean}
 //   band >= 0: the whole node is this band; band = -1: per point against `indices`.
-//   capped: more than maxSegmentsPerNode segments were relevant, so the node
-//   fell back to its lower-bound (most dangerous possible) band.
+//   capped: more than maxSegmentsPerNode segments were relevant, so only the
+//   maxSegmentsPerNode nearest the node are measured (approximate for that node).
 
 /**
  * @param {number[]} center world [x, y, z] of the node's bounding sphere
@@ -30,9 +30,12 @@ export function resolveNodeSegments(center, radius, state) {
 		? grid.query(center[0], center[1], h + last)
 		: allIndices(Math.floor(segments.length / 6));
 
-	const indices = [];
+	const near = [];
 	let minLo = Infinity;
 	let minHi = Infinity;
+	// Upper bound on every point's nearest counted distance: a segment no point
+	// can skip (lo >= minDistance) is at most its hi away from all of them.
+	let reachBound = Infinity;
 	let perPoint = false;
 
 	for (let k = 0;k < candidates.length;k++) {
@@ -47,14 +50,16 @@ export function resolveNodeSegments(center, radius, state) {
 		const hi = dc + h;
 		if (lo < minDistance) {
 			perPoint = true;
+		} else if (hi < reachBound) {
+			reachBound = hi;
 		}
 		if (lo < minLo) minLo = lo;
 		if (hi < minHi) minHi = hi;
-		indices.push(i);
+		near.push({i, dc, lo});
 	}
 
-	if (indices.length === 0) {
-		return {band: safe, indices, capped: false};
+	if (near.length === 0) {
+		return {band: safe, indices: [], capped: false};
 	}
 
 	const lowBand = bandOfDistance(minLo, thresholds);
@@ -62,11 +67,18 @@ export function resolveNodeSegments(center, radius, state) {
 		return {band: lowBand, indices: [], capped: false};
 	}
 
-	if (indices.length > maxSegmentsPerNode) {
-		return {band: lowBand, indices: [], capped: true};
+	// A segment farther than reachBound from every point is never the nearest
+	// counted one, so dropping it changes no point's band.
+	const reachable = near.filter((s) => s.lo <= reachBound);
+	if (reachable.length <= maxSegmentsPerNode) {
+		return {band: -1, indices: reachable.map((s) => s.i), capped: false};
 	}
 
-	return {band: -1, indices, capped: false};
+	// Too many for the shader: measure each point against the segments nearest
+	// the node. Exact for points whose nearest segment is among them; a point
+	// whose nearest segment was left out may read a larger distance.
+	reachable.sort((a, b) => a.dc - b.dc);
+	return {band: -1, indices: reachable.slice(0, maxSegmentsPerNode).map((s) => s.i), capped: true};
 }
 
 /** The `segmentDistanceResolver(node, ctx)` hook the renderer calls by default. */

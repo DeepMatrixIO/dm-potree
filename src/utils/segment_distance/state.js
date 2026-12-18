@@ -3,6 +3,7 @@
 
 import {SEGMENT_DISTANCE_MAX_BANDS, validateThresholds} from './bands.js';
 import {SegmentGrid} from './SegmentGrid.js';
+import {simplifySegments} from './simplify.js';
 
 /** Default and largest per-node segment count (the shader's array size). */
 export const SEGMENT_DISTANCE_DEFAULT_MAX_SEGS = 64;
@@ -17,6 +18,8 @@ export const SEGMENT_DISTANCE_LIMIT_MAX_SEGS = 256;
  * @param {number} [options.minDistance=0]
  * @param {number} [options.maxSegmentsPerNode=64]
  * @param {number} [options.gridCellSize] default: the last threshold, at least 1 m
+ * @param {number} [options.simplifyTolerance=0] m; merge nearly straight runs of connected
+ *   segments so big nodes stay within maxSegmentsPerNode. Distances move by at most this much
  * @param {boolean} [options.overlay=false] keep the active colour mode and recolour only
  *   points inside a threshold (the safe colour is then unused)
  * @param {number} version
@@ -29,6 +32,7 @@ export function createSegmentDistanceState(options, version) {
 		minDistance = 0,
 		maxSegmentsPerNode = SEGMENT_DISTANCE_DEFAULT_MAX_SEGS,
 		gridCellSize,
+		simplifyTolerance = 0,
 		overlay = false,
 	} = options;
 
@@ -38,6 +42,9 @@ export function createSegmentDistanceState(options, version) {
 	validateThresholds(thresholds);
 	if (!Number.isFinite(minDistance) || minDistance < 0) {
 		throw new Error('segment_distance: minDistance must be a finite number >= 0');
+	}
+	if (!Number.isFinite(simplifyTolerance) || simplifyTolerance < 0) {
+		throw new Error('segment_distance: simplifyTolerance must be a finite number >= 0');
 	}
 	const maxSegs = Math.floor(maxSegmentsPerNode);
 	if (!(maxSegs >= 1 && maxSegs <= SEGMENT_DISTANCE_LIMIT_MAX_SEGS)) {
@@ -51,7 +58,8 @@ export function createSegmentDistanceState(options, version) {
 	const colorUniform = new Float32Array(3 * (SEGMENT_DISTANCE_MAX_BANDS + 1));
 	colorUniform.set(flattenColors(colors, n + 1));
 
-	const segs = segments instanceof Float64Array ? segments : Float64Array.from(segments);
+	const input = segments instanceof Float64Array ? segments : Float64Array.from(segments);
+	const segs = simplifySegments(input, simplifyTolerance);
 	const last = thresholds[n - 1];
 	const cellSize = gridCellSize > 0 ? gridCellSize : Math.max(last, 1);
 

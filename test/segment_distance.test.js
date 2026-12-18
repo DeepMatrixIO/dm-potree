@@ -6,6 +6,7 @@ import {
 	bandAt,
 	bandOfDistance,
 	createSegmentDistanceState,
+	nearestDistanceSq,
 	resolveNodeSegments,
 	SegmentGrid,
 } from '../src/utils/segment_distance/index.js';
@@ -136,7 +137,7 @@ test('nodes closer than minDistance always go per point', () => {
 	assert.deepEqual(res.indices, [0]);
 });
 
-test('over maxSegmentsPerNode falls back to the lower-bound band', () => {
+test('over maxSegmentsPerNode measures against the segments nearest the node', () => {
 	const many = [];
 	for (let i = 0;i < 10;i++) many.push(0, i * 0.1, 0, 10, i * 0.1, 0);
 	const state = createSegmentDistanceState({
@@ -144,8 +145,43 @@ test('over maxSegmentsPerNode falls back to the lower-bound band', () => {
 	}, 1);
 	const res = resolveNodeSegments([5, 2, 0], 1.5, state);
 	assert.equal(res.capped, true);
-	assert.equal(res.band, 0); // lowest bound is 0 m from the nearest line
-	assert.deepEqual(res.indices, []);
+	assert.equal(res.band, -1);
+	assert.deepEqual(res.indices, [9, 8, 7, 6]); // the lines at y = 0.9 .. 0.6, nearest first
+});
+
+test('segments that can never be nearest are dropped from a node', () => {
+	// A near line 0.3–1.3 m from every point, and a parallel one at least
+	// 1.7 m away: the far one is within reach of the thresholds but can never be nearest.
+	const segs = new Float64Array([0, 0, 0, 10, 0, 0, 0, 3, 0, 10, 3, 0]);
+	const state = createSegmentDistanceState({segments: segs, thresholds: T, colors: COLORS}, 1);
+	const res = resolveNodeSegments([5, 0.8, 0], 0.5, state);
+	assert.equal(res.band, -1);
+	assert.deepEqual(res.indices, [0]);
+});
+
+test('simplifyTolerance keeps every vertex within tolerance and cuts a sampled curve', () => {
+	const a = 600, L = 100, n = 100, segs = [];
+	const z = (x) => a * Math.cosh((x - L / 2) / a) - a;
+	for (let i = 0;i < n - 1;i++) {
+		const x0 = L * i / (n - 1), x1 = L * (i + 1) / (n - 1);
+		segs.push(x0, 0, z(x0), x1, 0, z(x1));
+	}
+	const tol = 0.02;
+	const state = createSegmentDistanceState({segments: segs, thresholds: T, colors: COLORS, simplifyTolerance: tol}, 1);
+	const kept = state.segments.length / 6;
+	assert.ok(kept < 20, `expected under 20 segments, got ${kept}`);
+	for (let i = 0;i < n;i++) {
+		const x = L * i / (n - 1);
+		const d = Math.sqrt(nearestDistanceSq([x, 0, z(x)], state.segments));
+		assert.ok(d <= tol + 1e-12, `vertex ${i} is ${d} m from the simplified line`);
+	}
+});
+
+test('simplifyTolerance never joins separate polylines', () => {
+	// Two collinear lines with a gap: they must stay two lines.
+	const segs = new Float64Array([0, 0, 0, 1, 0, 0, 1, 0, 0, 2, 0, 0, 3, 0, 0, 4, 0, 0]);
+	const state = createSegmentDistanceState({segments: segs, thresholds: T, colors: COLORS, simplifyTolerance: 0.1}, 1);
+	assert.deepEqual(Array.from(state.segments), [0, 0, 0, 2, 0, 0, 3, 0, 0, 4, 0, 0]);
 });
 
 test('a node with nothing in reach is safe and needs no segments', () => {
