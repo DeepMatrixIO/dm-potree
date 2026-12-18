@@ -93,9 +93,36 @@ export function resolveNodeSegments(center, radius, state, box = null) {
 	return {band: -1, indices: reachable.slice(0, maxSegmentsPerNode).map((s) => s.i), capped: true};
 }
 
+/**
+ * Bands of the 8 octants of a box that needs per-point work: each is a band,
+ * or -1 where the octant itself still needs per-point work. Octant o has the
+ * upper half on x for bit 0, on y for bit 1, on z for bit 2.
+ */
+export function resolveOctantBands(box, state) {
+	const mid = [0, 1, 2].map((k) => (box.min[k] + box.max[k]) / 2);
+	const half = [0, 1, 2].map((k) => (box.max[k] - box.min[k]) / 2);
+	const radius = Math.hypot(half[0], half[1], half[2]) / 2;
+	const bands = new Int32Array(8);
+	for (let o = 0;o < 8;o++) {
+		const min = [0, 1, 2].map((k) => ((o >> k) & 1 ? mid[k] : box.min[k]));
+		const max = [0, 1, 2].map((k) => ((o >> k) & 1 ? box.max[k] : mid[k]));
+		const center = [0, 1, 2].map((k) => (min[k] + max[k]) / 2);
+		bands[o] = resolveNodeSegments(center, radius, state, {min, max}).band;
+	}
+	return bands;
+}
+
 /** The `segmentDistanceResolver(node, ctx)` hook the renderer calls by default. */
 export function defaultSegmentDistanceResolver(node, ctx) {
-	return resolveNodeSegments(ctx.center, ctx.radius, ctx.state, ctx.box || null);
+	const box = ctx.box || null;
+	const res = resolveNodeSegments(ctx.center, ctx.radius, ctx.state, box);
+	if (res.band >= 0 || !box) {
+		return res;
+	}
+	// Octants that settle to one band skip the per-point loop in the shader.
+	const octantBands = resolveOctantBands(box, ctx.state);
+	const indices = octantBands.every((b) => b >= 0) ? [] : res.indices;
+	return {...res, indices, octantBands};
 }
 
 function allIndices(n) {

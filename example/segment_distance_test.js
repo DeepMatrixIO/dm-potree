@@ -125,6 +125,7 @@ void main() { c = vec4(1.0); }`;
 		gl.uniform3f(u('uSegDistNodeCenter'), nodeCenter[0] - o[0], nodeCenter[1] - o[1], nodeCenter[2] - o[2]);
 		gl.uniform1i(u('uSegDistSegmentCount'), segCount);
 		gl.uniform1i(u('uDistNodeBand'), -1);
+		gl.uniform1iv(u('uSegDistOctantBands[0]'), new Int32Array(8).fill(-1));
 
 		const vao = gl.createVertexArray();
 		gl.bindVertexArray(vao);
@@ -276,6 +277,27 @@ async function viewerChecks() {
 	report('single-band nodes agree with bandAt on pointclouds/modified',
 		wrong === 0 && whole > 0 && unresolved === 0,
 		`${whole} whole-node, ${perPoint} per-point, ${capped} capped (not compared), ${unresolved} unresolved; ${pointsChecked} points checked, ${wrong} wrong, ${outside} outside their node sphere${firstWrong ? '\n  first: ' + firstWrong : ''}`);
+
+	// Settled octants of per-point nodes vs bandAt on their real points.
+	let octPoints = 0, octWrong = 0, octSettled = 0, octTotal = 0;
+	for (const node of pc.visibleNodes) {
+		const r = node._segmentDistance;
+		if (!r || r.band >= 0 || r.capped) continue;
+		octTotal += 8;
+		octSettled += r.octantBands.filter((b) => b >= 0).length;
+		const box = node.getBoundingBox().clone().applyMatrix4(pc.matrixWorld);
+		const mid = box.getCenter(new Vector3());
+		const pos = node.geometryNode.geometry.attributes.position;
+		for (let i = 0;i < pos.count;i++) {
+			v.set(pos.getX(i), pos.getY(i), pos.getZ(i)).applyMatrix4(node.sceneNode.matrixWorld);
+			const o = (v.x >= mid.x ? 1 : 0) + (v.y >= mid.y ? 2 : 0) + (v.z >= mid.z ? 4 : 0);
+			if (r.octantBands[o] < 0) continue;
+			octPoints++;
+			if (bandAt([v.x, v.y, v.z], segments, THRESHOLDS, 0.5) !== r.octantBands[o]) octWrong++;
+		}
+	}
+	report('settled octants agree with bandAt on pointclouds/modified', octWrong === 0 && octPoints > 0,
+		`${octSettled}/${octTotal} octants settled; ${octPoints} points in them checked, ${octWrong} wrong`);
 
 	report('frame time, mode off vs on', true,
 		`off ${off.toFixed(2)} ms/frame, on ${on.toFixed(2)} ms/frame (${pc.visibleNodes.length} visible nodes; headless timings are indicative only)`);

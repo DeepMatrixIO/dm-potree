@@ -13,7 +13,7 @@ export {
 	pointSegmentDistanceSq,
 } from './bands.js';
 export {SegmentGrid} from './SegmentGrid.js';
-export {defaultSegmentDistanceResolver, resolveNodeSegments} from './resolver.js';
+export {defaultSegmentDistanceResolver, resolveNodeSegments, resolveOctantBands} from './resolver.js';
 export {
 	SEGMENT_DISTANCE_DEFAULT_MAX_SEGS,
 	SEGMENT_DISTANCE_LIMIT_MAX_SEGS,

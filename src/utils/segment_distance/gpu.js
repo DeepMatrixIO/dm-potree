@@ -22,6 +22,7 @@ const MAX_ROWS = 4096;
 
 const _center = new Vector3();
 const _box = new Box3();
+const NO_OCTANT_BANDS = new Int32Array(8).fill(-1);
 const _identity = new Matrix4();
 const _toSegmentFrame = new Matrix4();
 const _nodeToSegment = new Matrix4();
@@ -128,8 +129,8 @@ function createTexture(data, height) {
 	return texture;
 }
 
-// Per-node uniforms: the node-to-segment matrix, band, count, list offset and centre.
-const NODE_UNIFORM_FLOATS = 16 + 3 + 3;
+// Per-node uniforms: node-to-segment matrix, band, count, list offset, centre, octant bands and split point.
+const NODE_UNIFORM_FLOATS = 16 + 3 + 3 + 8 + 3;
 
 /**
  * Resolves every node of this draw before textures are uploaded, so lists
@@ -193,7 +194,8 @@ function resolveNode(octree, node, state, gpu, resolver) {
 		radius = Infinity;
 	}
 
-	const res = resolver(node, {center, radius, box: worldBox(node, octree), state, octree});
+	const box = worldBox(node, octree);
+	const res = resolver(node, {center, radius, box, state, octree});
 	let band = res.band;
 	let indices = band < 0 ? (res.indices || []) : [];
 	if (indices.length > state.maxSegmentsPerNode) {
@@ -220,6 +222,11 @@ function resolveNode(octree, node, state, gpu, resolver) {
 		matrix: Float64Array.from(sceneMatrix.elements),
 		nodeToSegment: Float32Array.from(_nodeToSegment.elements),
 		centerInSegmentFrame: Float32Array.of(center[0] - o[0], center[1] - o[1], center[2] - o[2]),
+		octantBands: band < 0 && res.octantBands ? Int32Array.from(res.octantBands) : NO_OCTANT_BANDS,
+		// Octant split point in the segment frame (the box centre); unused without octant bands.
+		boxMidInSegmentFrame: box
+			? Float32Array.of((box.min[0] + box.max[0]) / 2 - o[0], (box.min[1] + box.max[1]) / 2 - o[1], (box.min[2] + box.max[2]) / 2 - o[2])
+			: Float32Array.of(0, 0, 0),
 		band,
 		count: list.indices.length,
 		indexTexel,
@@ -271,5 +278,13 @@ export function applySegmentDistanceNodeUniforms(gl, shader, resolved) {
 	const lCenter = shader.uniformLocations["uSegDistNodeCenter"];
 	if (lCenter) {
 		gl.uniform3fv(lCenter, resolved.centerInSegmentFrame);
+	}
+	const lOctants = shader.uniformLocations["uSegDistOctantBands[0]"];
+	if (lOctants) {
+		gl.uniform1iv(lOctants, resolved.octantBands);
+	}
+	const lMid = shader.uniformLocations["uSegDistBoxMid"];
+	if (lMid) {
+		gl.uniform3fv(lMid, resolved.boxMidInSegmentFrame);
 	}
 }

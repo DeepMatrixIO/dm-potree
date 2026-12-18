@@ -299,6 +299,8 @@ uniform float uSegDistMinDistance;
 uniform highp sampler2D uSegDistTexture;
 uniform mat4 uSegDistNodeToSegment;
 uniform vec3 uSegDistNodeCenter; // in the segment frame
+uniform int uSegDistOctantBands[8]; // per octant of the node box: a band, or -1 to measure
+uniform vec3 uSegDistBoxMid; // octant split point, in the segment frame
 uniform int uSegDistIndexTexel;
 uniform int uSegDistSegmentCount;
 uniform int uDistNodeBand;
@@ -320,6 +322,11 @@ int getSegmentDistanceBand() {
 		return uDistNodeBand;
 	}
 	vec3 p = (uSegDistNodeToSegment * vec4(position, 1.0f)).xyz;
+	bvec3 upper = greaterThanEqual(p, uSegDistBoxMid);
+	int octantBand = uSegDistOctantBands[int(upper.x) + 2 * int(upper.y) + 4 * int(upper.z)];
+	if(octantBand >= 0) {
+		return octantBand;
+	}
 	float minSq = uSegDistMinDistance * uSegDistMinDistance;
 	float best = -1.0f;
 	float fromCenter = distance(p, uSegDistNodeCenter);

@@ -8,6 +8,7 @@ import {
 	createSegmentDistanceState,
 	nearestDistanceSq,
 	resolveNodeSegments,
+	resolveOctantBands,
 	SegmentGrid,
 } from '../src/utils/segment_distance/index.js';
 
@@ -171,6 +172,27 @@ test('a box resolves to one band where its bounding sphere cannot', () => {
 	const box = {min: [4, 1.5, -1], max: [6, 3.5, 1]};
 	assert.equal(resolveNodeSegments(c, Math.sqrt(3), state).band, -1);
 	assert.equal(resolveNodeSegments(c, Math.sqrt(3), state, box).band, 2);
+});
+
+test('every point in a settled octant has that octant band', () => {
+	const segs = randomSegments(150, 3);
+	const state = createSegmentDistanceState({segments: segs, thresholds: T, colors: COLORS, minDistance: 0.5}, 1);
+	const rng = lcg(23);
+	let settled = 0;
+	for (let n = 0;n < 200;n++) {
+		const half = 1 + rng() * 4;
+		const c = [rng() * 160, rng() * 160, rng() * 20];
+		const box = {min: c.map((v) => v - half), max: c.map((v) => v + half)};
+		const bands = resolveOctantBands(box, state);
+		for (let p = 0;p < 60;p++) {
+			const pt = box.min.map((v, k) => v + rng() * (box.max[k] - v));
+			const o = (pt[0] >= c[0] ? 1 : 0) + (pt[1] >= c[1] ? 2 : 0) + (pt[2] >= c[2] ? 4 : 0);
+			if (bands[o] < 0) continue;
+			settled++;
+			assert.equal(bands[o], bandAt(pt, segs, T, 0.5), `box ${n} point ${p} octant ${o}`);
+		}
+	}
+	assert.ok(settled > 0);
 });
 
 test('nodes closer than minDistance always go per point', () => {
