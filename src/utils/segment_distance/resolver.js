@@ -69,7 +69,9 @@ export function resolveNodeSegments(center, radius, state) {
 
 	// A segment farther than reachBound from every point is never the nearest
 	// counted one, so dropping it changes no point's band.
-	const reachable = near.filter((s) => s.lo <= reachBound);
+	// Nearest the node first: the shader stops at the first segment that puts
+	// a point in band 0, which is usually one of these.
+	const reachable = near.filter((s) => s.lo <= reachBound).sort((a, b) => a.dc - b.dc);
 	if (reachable.length <= maxSegmentsPerNode) {
 		return {band: -1, indices: reachable.map((s) => s.i), capped: false};
 	}
@@ -77,7 +79,6 @@ export function resolveNodeSegments(center, radius, state) {
 	// Too many for the shader: measure each point against the segments nearest
 	// the node. Exact for points whose nearest segment is among them; a point
 	// whose nearest segment was left out may read a larger distance.
-	reachable.sort((a, b) => a.dc - b.dc);
 	return {band: -1, indices: reachable.slice(0, maxSegmentsPerNode).map((s) => s.i), capped: true};
 }
 

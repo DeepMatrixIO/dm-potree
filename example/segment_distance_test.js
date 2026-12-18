@@ -9,7 +9,7 @@
 import {Vector3} from 'three';
 import {Potree, Viewer, bandAt, SEGMENT_DISTANCE_MODE} from '../src/potree_module.js';
 import {Shaders} from '../src/materials/shaders/index.js';
-import {SegmentDistanceGpuData, SEGMENT_DISTANCE_TEXTURE_WIDTH} from '../src/utils/segment_distance/gpu.js';
+import {nearestFirst, SegmentDistanceGpuData, SEGMENT_DISTANCE_TEXTURE_WIDTH} from '../src/utils/segment_distance/gpu.js';
 import {createSegmentDistanceState} from '../src/utils/segment_distance/state.js';
 
 const results = {done: false, checks: []};
@@ -100,7 +100,10 @@ void main() { c = vec4(1.0); }`;
 	const state = createSegmentDistanceState({segments: Float64Array.from(segs), thresholds: THRESHOLDS, colors: COLORS}, 1);
 	const gpuData = new SegmentDistanceGpuData();
 	gpuData.reset(state);
-	const listTexel = gpuData.allocate(Array.from({length: segCount}, (_, i) => i));
+	// One node holding every point, centred in the point cloud, its list nearest first.
+	const nodeCenter = [10, 10, 3];
+	const list = nearestFirst(Array.from({length: segCount}, (_, i) => i), nodeCenter, state.segments);
+	const listTexel = gpuData.allocate(list.indices, list.distances);
 	const img = gpuData.texture.image;
 	const tex = gl.createTexture();
 	gl.activeTexture(gl.TEXTURE0);
@@ -119,6 +122,7 @@ void main() { c = vec4(1.0); }`;
 		gl.uniform1i(u('uSegDistTexture'), 0);
 		gl.uniformMatrix4fv(u('uSegDistNodeToSegment'), false, nodeToSegment);
 		gl.uniform1i(u('uSegDistIndexTexel'), listTexel);
+		gl.uniform3f(u('uSegDistNodeCenter'), nodeCenter[0] - o[0], nodeCenter[1] - o[1], nodeCenter[2] - o[2]);
 		gl.uniform1i(u('uSegDistSegmentCount'), segCount);
 		gl.uniform1i(u('uDistNodeBand'), -1);
 

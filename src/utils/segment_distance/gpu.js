@@ -5,13 +5,15 @@
 //
 // Texture layout, TEXTURE_WIDTH texels per row:
 //   segment i:     texel 2i = (a - origin, 0), texel 2i + 1 = (b - origin, 0)
-//   a node's list: from texel `indexTexel`, 4 segment indices per texel
+//   a node's list: from texel `indexTexel`, 2 entries per texel, each
+//                  (segment index, distance from the node centre), nearest first
 // Segments are stored relative to state.origin (f64 on the CPU), and each node
 // gets a node-local → segment-frame matrix built in f64, so 32-bit floats only
 // ever hold corridor-sized values.
 
 import {ClampToEdgeWrapping, DataTexture, FloatType, Matrix4, NearestFilter, RGBAFormat, Vector3} from 'three';
 
+import {pointSegmentDistanceSq} from './bands.js';
 import {countSegmentDistanceNode, resetSegmentDistanceStats} from './stats.js';
 
 export const SEGMENT_DISTANCE_TEXTURE_WIDTH = 1024;
@@ -67,14 +69,21 @@ export class SegmentDistanceGpuData {
 		this.texture.needsUpdate = true;
 	}
 
-	/** Appends a node's segment indices; returns the first texel, or -1 if the texture is full. */
-	allocate(indices) {
-		const texels = Math.ceil(indices.length / 4);
+	/**
+	 * Appends a node's list: segment indices with their distances from the node
+	 * centre, nearest first. Returns the first texel, or -1 if the texture is full.
+	 */
+	allocate(indices, distances) {
+		const texels = Math.ceil(indices.length / 2);
 		if (!this.ensure(this.cursor + texels)) {
 			return -1;
 		}
 		const start = this.cursor;
-		this.texture.image.data.set(indices, 4 * start);
+		const data = this.texture.image.data;
+		for (let k = 0;k < indices.length;k++) {
+			data[4 * start + 2 * k] = indices[k];
+			data[4 * start + 2 * k + 1] = distances[k];
+		}
 		this.cursor += texels;
 		this.texture.needsUpdate = true;
 		return start;
@@ -118,8 +127,8 @@ function createTexture(data, height) {
 	return texture;
 }
 
-// Per-node uniforms: the node-to-segment matrix plus band, count and list offset.
-const NODE_UNIFORM_FLOATS = 16 + 3;
+// Per-node uniforms: the node-to-segment matrix, band, count, list offset and centre.
+const NODE_UNIFORM_FLOATS = 16 + 3 + 3;
 
 /**
  * Resolves every node of this draw before textures are uploaded, so lists
@@ -196,7 +205,8 @@ function resolveNode(octree, node, state, gpu, resolver) {
 		indices = [];
 	}
 
-	const indexTexel = indices.length > 0 ? gpu.allocate(indices) : 0;
+	const list = nearestFirst(indices, center, state.segments);
+	const indexTexel = list.indices.length > 0 ? gpu.allocate(list.indices, list.distances) : 0;
 
 	// node local → segment frame: translate(-origin) · sceneMatrix, in f64.
 	const o = state.origin;
@@ -208,13 +218,25 @@ function resolveNode(octree, node, state, gpu, resolver) {
 		generation: gpu.generation,
 		matrix: Float64Array.from(sceneMatrix.elements),
 		nodeToSegment: Float32Array.from(_nodeToSegment.elements),
+		centerInSegmentFrame: Float32Array.of(center[0] - o[0], center[1] - o[1], center[2] - o[2]),
 		band,
-		count: indices.length,
+		count: list.indices.length,
 		indexTexel,
 		capped: !!res.capped,
 	};
 	node._segmentDistance = resolved;
 	return resolved;
+}
+
+/**
+ * Sorts a node's segments by distance from its centre. The shader stops once
+ * dc - |p - centre| reaches the best distance so far: no later segment can be
+ * closer to p.
+ */
+export function nearestFirst(indices, center, segments) {
+	const entries = indices.map((i) => ({i, dc: Math.sqrt(pointSegmentDistanceSq(center[0], center[1], center[2], segments, i))}));
+	entries.sort((a, b) => a.dc - b.dc);
+	return {indices: entries.map((e) => e.i), distances: entries.map((e) => e.dc)};
 }
 
 function sameMatrix(cached, elements) {
@@ -234,5 +256,9 @@ export function applySegmentDistanceNodeUniforms(gl, shader, resolved) {
 	const l = shader.uniformLocations["uSegDistNodeToSegment"];
 	if (l) {
 		gl.uniformMatrix4fv(l, false, resolved.nodeToSegment);
+	}
+	const lCenter = shader.uniformLocations["uSegDistNodeCenter"];
+	if (lCenter) {
+		gl.uniform3fv(lCenter, resolved.centerInSegmentFrame);
 	}
 }

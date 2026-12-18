@@ -298,6 +298,7 @@ uniform float uSegDistMinDistance;
 // Segments and per-node index lists: layout in src/utils/segment_distance/gpu.js.
 uniform highp sampler2D uSegDistTexture;
 uniform mat4 uSegDistNodeToSegment;
+uniform vec3 uSegDistNodeCenter; // in the segment frame
 uniform int uSegDistIndexTexel;
 uniform int uSegDistSegmentCount;
 uniform int uDistNodeBand;
@@ -321,18 +322,27 @@ int getSegmentDistanceBand() {
 	vec3 p = (uSegDistNodeToSegment * vec4(position, 1.0f)).xyz;
 	float minSq = uSegDistMinDistance * uSegDistMinDistance;
 	float best = -1.0f;
-	vec4 indices = vec4(0.0f);
+	float fromCenter = distance(p, uSegDistNodeCenter);
+	vec4 entries = vec4(0.0f);
 	for(int i = 0; i < uSegDistSegmentCount; i++) {
-		if((i & 3) == 0) {
-			indices = segmentDistanceTexel(uSegDistIndexTexel + (i >> 2));
+		if((i & 1) == 0) {
+			entries = segmentDistanceTexel(uSegDistIndexTexel + (i >> 1));
 		}
-		int s = int(indices[i & 3]);
+		vec2 entry = (i & 1) == 0 ? entries.xy : entries.zw; // (segment index, distance from the node centre)
+		// Nearest first: past here every segment is at least entry.y - fromCenter from p.
+		if(best >= 0.0f && entry.y - fromCenter >= sqrt(best) + 1e-3f) { // 1 mm: float32 slack
+			break;
+		}
+		int s = int(entry.x);
 		float d2 = segmentDistanceSq(p, segmentDistanceTexel(2 * s).xyz, segmentDistanceTexel(2 * s + 1).xyz);
 		if(d2 < minSq) {
 			continue; // closer than minDistance: skipped for this point
 		}
 		if(best < 0.0f || d2 < best) {
 			best = d2;
+		}
+		if(uSegDistThresholdCount > 0 && best <= uSegDistThresholds[0] * uSegDistThresholds[0]) {
+			return 0; // already the most dangerous band: no other segment can change it
 		}
 	}
 	if(best < 0.0f) {
