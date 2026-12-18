@@ -5,9 +5,9 @@ import {SEGMENT_DISTANCE_MAX_BANDS, validateThresholds} from './bands.js';
 import {SegmentGrid} from './SegmentGrid.js';
 import {simplifySegments} from './simplify.js';
 
-/** Default and largest per-node segment count (the shader's array size). */
+/** Default and largest per-node segment count (the shader's per-point loop length). */
 export const SEGMENT_DISTANCE_DEFAULT_MAX_SEGS = 64;
-export const SEGMENT_DISTANCE_LIMIT_MAX_SEGS = 256;
+export const SEGMENT_DISTANCE_LIMIT_MAX_SEGS = 1024;
 
 /**
  * @param {object} options
@@ -70,6 +70,8 @@ export function createSegmentDistanceState(options, version) {
 		colorUniform,
 		minDistance,
 		maxSegmentsPerNode: maxSegs,
+		// Frame of the GPU copy (see gpu.js): keeps its 32-bit values corridor-sized.
+		origin: segs.length >= 3 ? [segs[0], segs[1], segs[2]] : [0, 0, 0],
 		overlay: !!overlay,
 		version,
 		grid: segs.length > 0 ? new SegmentGrid(segs, cellSize) : null,

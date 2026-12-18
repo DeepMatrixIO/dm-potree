@@ -8,7 +8,7 @@ import {FilterConstListType, FilterIntType} from "./utils/FilterConsts.js";
 import {PointCloudFilterList} from "./utils/Filter.js";
 import {Vector3} from "three";
 import {SEGMENT_DISTANCE_MODE} from "./utils/segment_distance/index.js";
-import {countSegmentDistanceNode, resetSegmentDistanceStats} from "./utils/segment_distance/stats.js";
+import {applySegmentDistanceNodeUniforms, prepareSegmentDistance, segmentDistanceOn, segmentDistanceOwner} from "./utils/segment_distance/gpu.js";
 // import {LuminanceAlphaFormat, LuminanceFormat} from 'three';//deprecated since 152
 // import {RGFormat as LuminanceAlphaFormat, RedFormat as LuminanceFormat} from 'three';// TODO replace for the proper vaRIABLES AND gl.
 // import {RGFormat , RedFormat } from 'three';// TODO replace for the proper vaRIABLES AND gl.
@@ -572,115 +572,7 @@ class WebGLBuffer {
 
 };
 
-//////////////////////////////////////////////////////////////////////////////
-// segment_distance colour mode helpers
-
-const _segDistCenter = new Vector3();
-const _segDistA = new Vector3();
-const _segDistB = new Vector3();
-const _segDistInv = new Matrix4();
-const _segDistIdentity = new Matrix4();
 const SEGMENT_DISTANCE_NO_DATA_COLORS = new Float32Array(27).fill(0.5);
-let _segDistWarnedOverflow = false;
-
-/** Whether this draw colours by segment distance: the full mode, or the overlay. */
-function segmentDistanceOn(material) {
-	return material.activeAttributeName === SEGMENT_DISTANCE_MODE
-		|| !!(material.segmentDistance && material.segmentDistance.overlay);
-}
-
-/** The segment-distance state that applies to this draw, or null when the mode is off. */
-function activeSegmentDistance(material, octree) {
-	if (!segmentDistanceOn(material)) {
-		return null;
-	}
-	// Some passes draw with a copy of the material; fall back to the octree's.
-	return material.segmentDistance || (octree.material && octree.material.segmentDistance) || null;
-}
-
-function sameMatrix(cached, elements) {
-	for (let i = 0;i < 16;i++) {
-		if (cached[i] !== elements[i]) {
-			return false;
-		}
-	}
-	return true;
-}
-
-/**
- * Per-node resolution (band, local segments), cached on the node by state and
- * version, and recomputed if the node's world matrix changed.
- */
-function resolveSegmentDistanceNode(octree, node, state, resolver) {
-	const sceneMatrix = node.sceneNode ? node.sceneNode.matrixWorld : _segDistIdentity;
-	const cached = node._segmentDistance;
-	if (cached && cached.state === state && cached.version === state.version
-		&& sameMatrix(cached.matrix, sceneMatrix.elements)) {
-		cached.fresh = false;
-		return cached;
-	}
-
-	const sphere = node.getBoundingSphere ? node.getBoundingSphere() : node.boundingSphere;
-	let center, radius;
-	if (sphere) {
-		_segDistCenter.copy(sphere.center).applyMatrix4(octree.matrixWorld);
-		center = [_segDistCenter.x, _segDistCenter.y, _segDistCenter.z];
-		radius = sphere.radius * octree.matrixWorld.getMaxScaleOnAxis();
-	} else {
-		_segDistCenter.setFromMatrixPosition(sceneMatrix);
-		center = [_segDistCenter.x, _segDistCenter.y, _segDistCenter.z];
-		radius = Infinity;
-	}
-
-	const started = performance.now();
-	const res = resolver(node, {center, radius, state, octree});
-	let band = res.band;
-	let count = 0;
-	let local = null;
-
-	if (band < 0) {
-		const indices = res.indices || [];
-		if (indices.length > state.maxSegmentsPerNode) {
-			// A custom resolver returned more than the shader holds: be conservative.
-			if (!_segDistWarnedOverflow) {
-				_segDistWarnedOverflow = true;
-				console.warn(`segment_distance: resolver returned ${indices.length} segments for a node (max ${state.maxSegmentsPerNode}); colouring it as band 0`);
-			}
-			band = 0;
-		} else {
-			// Into the node's local frame, the frame of `position` in the shader.
-			_segDistInv.copy(sceneMatrix).invert();
-			const segs = state.segments;
-			count = indices.length;
-			local = new Float32Array(count * 6);
-			for (let k = 0;k < count;k++) {
-				const o = indices[k] * 6;
-				_segDistA.set(segs[o], segs[o + 1], segs[o + 2]).applyMatrix4(_segDistInv);
-				_segDistB.set(segs[o + 3], segs[o + 4], segs[o + 5]).applyMatrix4(_segDistInv);
-				local[k * 6 + 0] = _segDistA.x;
-				local[k * 6 + 1] = _segDistA.y;
-				local[k * 6 + 2] = _segDistA.z;
-				local[k * 6 + 3] = _segDistB.x;
-				local[k * 6 + 4] = _segDistB.y;
-				local[k * 6 + 5] = _segDistB.z;
-			}
-		}
-	}
-
-	const resolved = {
-		state,
-		version: state.version,
-		matrix: Float64Array.from(sceneMatrix.elements),
-		band,
-		count,
-		local,
-		capped: !!res.capped,
-	};
-	resolved.resolveMs = performance.now() - started;
-	resolved.fresh = true;
-	node._segmentDistance = resolved;
-	return resolved;
-}
 
 export class Renderer {
 
@@ -964,14 +856,8 @@ export class Renderer {
 
 		let mat4holder = new Float32Array(16);
 
-		const segmentDistanceModeOn = segmentDistanceOn(material);
-		const segmentDistance = activeSegmentDistance(material, octree);
-		const segmentDistanceResolver = segmentDistance
-			? (material.segmentDistanceResolver || octree.material.segmentDistanceResolver)
-			: null;
-		const segmentDistanceStats = segmentDistance
-			? (material.segmentDistanceStats = resetSegmentDistanceStats(material.segmentDistanceStats))
-			: null;
+		const segmentDistanceModeOn = segmentDistanceOn(material, SEGMENT_DISTANCE_MODE);
+		const segmentDistance = segmentDistanceModeOn ? segmentDistanceOwner(material, octree) : null;
 
 		let i = 0;
 		//nodes are rendered
@@ -1108,21 +994,8 @@ export class Renderer {
 			///////////////////////////////////////
 
 			{ // segment_distance colour mode: per-node band and node-local segments
-				if (segmentDistance) {
-					const resolved = resolveSegmentDistanceNode(octree, node, segmentDistance, segmentDistanceResolver);
-					countSegmentDistanceNode(segmentDistanceStats, resolved, resolved.count * 6);
-					if (resolved.fresh) {
-						segmentDistanceStats.resolvedNodes++;
-						segmentDistanceStats.resolveMs += resolved.resolveMs;
-					}
-					shader.setUniform1i("uDistNodeBand", resolved.band);
-					shader.setUniform1i("uSegDistSegmentCount", resolved.count);
-					if (resolved.count > 0) {
-						const lSegments = shader.uniformLocations["uSegDistSegments[0]"];
-						if (lSegments) {
-							gl.uniform3fv(lSegments, resolved.local);
-						}
-					}
+				if (segmentDistance && node._segmentDistance) {
+					applySegmentDistanceNodeUniforms(gl, shader, node._segmentDistance);
 				} else if (segmentDistanceModeOn) {
 					shader.setUniform1i("uDistNodeBand", 0);
 					shader.setUniform1i("uSegDistSegmentCount", 0);
@@ -1588,6 +1461,19 @@ export class Renderer {
 				data.set(visibilityTextureData.data);
 				vnt.needsUpdate = true;
 
+			}
+		}
+
+		if (segmentDistanceOn(material, SEGMENT_DISTANCE_MODE)) {
+			// Before the texture upload below, so node lists added now are drawn this frame.
+			const owner = segmentDistanceOwner(material, octree);
+			if (owner && owner.segmentDistanceGpu) {
+				prepareSegmentDistance(octree, nodes, owner);
+				const texture = owner.segmentDistanceGpu.texture;
+				if (!this.textures.has(texture)) {
+					this.textures.set(texture, new WebGLTexture(gl, texture));
+				}
+				this.textures.get(texture).update();
 			}
 		}
 
@@ -2202,8 +2088,9 @@ export class Renderer {
 
 			//////////////////////////////////
 			// segment_distance colour mode: thresholds, colours, minDistance (per node: see renderNodes)
-			if (segmentDistanceOn(material)) {
-				const state = activeSegmentDistance(material, octree);
+			if (segmentDistanceOn(material, SEGMENT_DISTANCE_MODE)) {
+				const owner = segmentDistanceOwner(material, octree);
+				const state = owner ? owner.segmentDistance : null;
 				const lThresholds = shader.uniformLocations["uSegDistThresholds[0]"];
 				const lColors = shader.uniformLocations["uSegDistColors[0]"];
 				if (state) {
@@ -2428,6 +2315,19 @@ export class Renderer {
 				gl.activeTexture(gl.TEXTURE0 + currentTextureBindingPoint);
 				gl.bindTexture(lineDistanceTexture.target, lineDistanceTexture.id);
 				currentTextureBindingPoint++;
+			}
+
+			const segmentDistanceOwnerMaterial = segmentDistanceOn(material, SEGMENT_DISTANCE_MODE)
+				? segmentDistanceOwner(material, octree)
+				: null;
+			if (segmentDistanceOwnerMaterial && segmentDistanceOwnerMaterial.segmentDistanceGpu) {
+				const segTexture = this.textures.get(segmentDistanceOwnerMaterial.segmentDistanceGpu.texture);
+				if (segTexture) {
+					shader.setUniform1i("uSegDistTexture", currentTextureBindingPoint);
+					gl.activeTexture(gl.TEXTURE0 + currentTextureBindingPoint);
+					gl.bindTexture(segTexture.target, segTexture.id);
+					currentTextureBindingPoint++;
+				}
 			}
 
 

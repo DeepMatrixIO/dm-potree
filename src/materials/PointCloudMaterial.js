@@ -15,7 +15,8 @@ import {FilterConstListType, FilterIntType, FilterOperationType, FilterRenderOpe
 import {ClassificationScheme} from "./ClassificationScheme.js";
 import {Gradients} from "./Gradients.js";
 import {defaultSegmentDistanceResolver} from "../utils/segment_distance/resolver.js";
-import {SEGMENT_DISTANCE_DEFAULT_MAX_SEGS, createSegmentDistanceState} from "../utils/segment_distance/state.js";
+import {createSegmentDistanceState} from "../utils/segment_distance/state.js";
+import {SegmentDistanceGpuData} from "../utils/segment_distance/gpu.js";
 
 
 export class PointCloudMaterial extends RawShaderMaterial {
@@ -271,7 +272,8 @@ export class PointCloudMaterial extends RawShaderMaterial {
 		this.segmentDistance = null;
 		this.segmentDistanceResolver = defaultSegmentDistanceResolver;
 		this._segmentDistanceVersion = 0;
-		this.setCustomDefine("segment_distance_max_segs", SEGMENT_DISTANCE_DEFAULT_MAX_SEGS);
+		// Segments and per-node lists live in one data texture (see segment_distance/gpu.js).
+		this.segmentDistanceGpu = null;
 
 
 		this.classification = ClassificationScheme.DEFAULT;
@@ -835,7 +837,7 @@ export class PointCloudMaterial extends RawShaderMaterial {
 	 * @param {number[]} options.thresholds 1..8 ascending distances, m
 	 * @param {Array} options.colors thresholds.length + 1 colours in 0..1, the last for safe
 	 * @param {number} [options.minDistance=0]
-	 * @param {number} [options.maxSegmentsPerNode=64] shader array size (recompiles when changed);
+	 * @param {number} [options.maxSegmentsPerNode=64] most segments one node measures per point;
 	 *   a node needing more is measured against the ones nearest it (approximate for that node)
 	 * @param {number} [options.simplifyTolerance=0] m; merge nearly straight runs of connected
 	 *   segments first, so big nodes fit. Distances move by at most this much
@@ -858,11 +860,10 @@ export class PointCloudMaterial extends RawShaderMaterial {
 			this.segmentDistance = createSegmentDistanceState(options, version);
 			this._segmentDistanceVersion = version;
 
-			const maxSegs = this.segmentDistance.maxSegmentsPerNode;
-			if (this.customDefines.get("segment_distance_max_segs") !== maxSegs) {
-				this.setCustomDefine("segment_distance_max_segs", maxSegs);
-				this.updateShaderSource();
+			if (!this.segmentDistanceGpu) {
+				this.segmentDistanceGpu = new SegmentDistanceGpuData();
 			}
+			this.segmentDistanceGpu.reset(this.segmentDistance);
 			this.setSegmentDistanceOverlayDefine(this.segmentDistance.overlay);
 		}
 

@@ -281,24 +281,30 @@ float fetchLineDistanceFloat(int idx) {
 #endif
 
 // segment_distance colour mode: band by distance to 3D segments.
-// Segments arrive per node, in the node's local frame (same as `position`),
-// so 32-bit floats stay precise. uDistNodeBand >= 0 colours the whole node
+// Segments sit in a data texture relative to a corridor origin; each node
+// passes its node-local → segment-frame matrix, so 32-bit floats only hold
+// corridor-sized values. uDistNodeBand >= 0 colours the whole node
 // (the CPU node check settled it); -1 measures each point.
 // Rules match bandAt() in src/utils/segment_distance/bands.js.
 // segment_distance_overlay: keep the active colour mode and recolour only
 // points inside a threshold (see the end of getColor()).
 #if defined(color_type_segment_distance) || defined(segment_distance_overlay)
-#ifndef segment_distance_max_segs
-#define segment_distance_max_segs 64
-#endif
 #define SEGMENT_DISTANCE_MAX_BANDS 8
+#define SEGMENT_DISTANCE_TEXTURE_WIDTH 1024
 uniform float uSegDistThresholds[SEGMENT_DISTANCE_MAX_BANDS];
 uniform int uSegDistThresholdCount;
 uniform vec3 uSegDistColors[SEGMENT_DISTANCE_MAX_BANDS + 1];
 uniform float uSegDistMinDistance;
-uniform vec3 uSegDistSegments[2 * segment_distance_max_segs];
+// Segments and per-node index lists: layout in src/utils/segment_distance/gpu.js.
+uniform highp sampler2D uSegDistTexture;
+uniform mat4 uSegDistNodeToSegment;
+uniform int uSegDistIndexTexel;
 uniform int uSegDistSegmentCount;
 uniform int uDistNodeBand;
+
+vec4 segmentDistanceTexel(int t) {
+	return texelFetch(uSegDistTexture, ivec2(t % SEGMENT_DISTANCE_TEXTURE_WIDTH, t / SEGMENT_DISTANCE_TEXTURE_WIDTH), 0);
+}
 
 float segmentDistanceSq(vec3 p, vec3 a, vec3 b) {
 	vec3 ab = b - a;
@@ -312,13 +318,16 @@ int getSegmentDistanceBand() {
 	if(uDistNodeBand >= 0) {
 		return uDistNodeBand;
 	}
+	vec3 p = (uSegDistNodeToSegment * vec4(position, 1.0f)).xyz;
 	float minSq = uSegDistMinDistance * uSegDistMinDistance;
 	float best = -1.0f;
-	for(int i = 0; i < segment_distance_max_segs; i++) {
-		if(i >= uSegDistSegmentCount) {
-			break;
+	vec4 indices = vec4(0.0f);
+	for(int i = 0; i < uSegDistSegmentCount; i++) {
+		if((i & 3) == 0) {
+			indices = segmentDistanceTexel(uSegDistIndexTexel + (i >> 2));
 		}
-		float d2 = segmentDistanceSq(position, uSegDistSegments[2 * i], uSegDistSegments[2 * i + 1]);
+		int s = int(indices[i & 3]);
+		float d2 = segmentDistanceSq(p, segmentDistanceTexel(2 * s).xyz, segmentDistanceTexel(2 * s + 1).xyz);
 		if(d2 < minSq) {
 			continue; // closer than minDistance: skipped for this point
 		}

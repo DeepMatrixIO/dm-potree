@@ -9,6 +9,8 @@
 import {Vector3} from 'three';
 import {Potree, Viewer, bandAt, SEGMENT_DISTANCE_MODE} from '../src/potree_module.js';
 import {Shaders} from '../src/materials/shaders/index.js';
+import {SegmentDistanceGpuData, SEGMENT_DISTANCE_TEXTURE_WIDTH} from '../src/utils/segment_distance/gpu.js';
+import {createSegmentDistanceState} from '../src/utils/segment_distance/state.js';
 
 const results = {done: false, checks: []};
 window.__segmentDistanceResults = results;
@@ -45,11 +47,9 @@ function gpuVsCpu() {
 		report('GPU band function vs bandAt (1,000 points)', false, 'band function not found in pointcloud.vs');
 		return;
 	}
-	const MAX_SEGS = 16;
 	const vs = `#version 300 es
 precision highp float;
 precision highp int;
-#define segment_distance_max_segs ${MAX_SEGS}
 in vec3 position;
 out float vBand;
 ${src.slice(start, end)}
@@ -96,11 +96,29 @@ void main() { c = vec4(1.0); }`;
 	const thr = new Float32Array(8); thr.set(THRESHOLDS);
 
 	let mismatches = 0, nearBoundary = 0, checked = 0;
+	// The same texture layout the renderer uses: segments, then one node list of all of them.
+	const state = createSegmentDistanceState({segments: Float64Array.from(segs), thresholds: THRESHOLDS, colors: COLORS}, 1);
+	const gpuData = new SegmentDistanceGpuData();
+	gpuData.reset(state);
+	const listTexel = gpuData.allocate(Array.from({length: segCount}, (_, i) => i));
+	const img = gpuData.texture.image;
+	const tex = gl.createTexture();
+	gl.activeTexture(gl.TEXTURE0);
+	gl.bindTexture(gl.TEXTURE_2D, tex);
+	gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+	gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+	gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, SEGMENT_DISTANCE_TEXTURE_WIDTH, img.height, 0, gl.RGBA, gl.FLOAT, img.data);
+	const o = state.origin;
+	// Points are in world coordinates (identity node matrix); the segment frame is world minus origin.
+	const nodeToSegment = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, -o[0], -o[1], -o[2], 1]);
+
 	for (const minDistance of [0, 0.5]) {
 		gl.uniform1fv(u('uSegDistThresholds[0]'), thr);
 		gl.uniform1i(u('uSegDistThresholdCount'), THRESHOLDS.length);
 		gl.uniform1f(u('uSegDistMinDistance'), minDistance);
-		gl.uniform3fv(u('uSegDistSegments[0]'), segs);
+		gl.uniform1i(u('uSegDistTexture'), 0);
+		gl.uniformMatrix4fv(u('uSegDistNodeToSegment'), false, nodeToSegment);
+		gl.uniform1i(u('uSegDistIndexTexel'), listTexel);
 		gl.uniform1i(u('uSegDistSegmentCount'), segCount);
 		gl.uniform1i(u('uDistNodeBand'), -1);
 

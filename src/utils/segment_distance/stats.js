@@ -14,7 +14,7 @@ export function createSegmentDistanceStats() {
 		/** Nodes resolved in this draw (cache misses), and the time it took, ms. */
 		resolvedNodes: 0,
 		resolveMs: 0,
-		/** Floats sent to the GPU for segments during this draw. */
+		/** Floats sent to the GPU for this draw: per-node uniforms plus any texture upload. */
 		uploadedFloats: 0,
 		/** Most segments measured by one node. */
 		maxSegments: 0,
@@ -25,8 +25,8 @@ export function resetSegmentDistanceStats(stats) {
 	return Object.assign(stats || {}, createSegmentDistanceStats());
 }
 
-/** Counts one drawn node from its resolution (see resolveSegmentDistanceNode in PotreeRenderer). */
-export function countSegmentDistanceNode(stats, resolved, uploadedFloats) {
+/** Counts one drawn node from its resolution (see prepareSegmentDistance in gpu.js). */
+export function countSegmentDistanceNode(stats, resolved) {
 	stats.nodes++;
 	if (resolved.band >= 0) {
 		stats.wholeNodes++;
@@ -39,5 +39,4 @@ export function countSegmentDistanceNode(stats, resolved, uploadedFloats) {
 	if (resolved.count > stats.maxSegments) {
 		stats.maxSegments = resolved.count;
 	}
-	stats.uploadedFloats += uploadedFloats;
 }

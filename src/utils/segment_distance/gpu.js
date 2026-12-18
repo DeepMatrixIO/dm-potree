@@ -1,0 +1,238 @@
+// GPU side of the segment_distance mode: one RGBA32F data texture holds every
+// segment (uploaded once per setSegmentDistance) followed by the per-node
+// segment index lists (appended as nodes are first resolved). A draw then
+// sends only a few per-node uniforms instead of the node's segments.
+//
+// Texture layout, TEXTURE_WIDTH texels per row:
+//   segment i:     texel 2i = (a - origin, 0), texel 2i + 1 = (b - origin, 0)
+//   a node's list: from texel `indexTexel`, 4 segment indices per texel
+// Segments are stored relative to state.origin (f64 on the CPU), and each node
+// gets a node-local → segment-frame matrix built in f64, so 32-bit floats only
+// ever hold corridor-sized values.
+
+import {ClampToEdgeWrapping, DataTexture, FloatType, Matrix4, NearestFilter, RGBAFormat, Vector3} from 'three';
+
+import {countSegmentDistanceNode, resetSegmentDistanceStats} from './stats.js';
+
+export const SEGMENT_DISTANCE_TEXTURE_WIDTH = 1024;
+// 4096 rows of 1024 texels: past this the lists are rebuilt from scratch.
+const MAX_ROWS = 4096;
+
+const _center = new Vector3();
+const _identity = new Matrix4();
+const _toSegmentFrame = new Matrix4();
+const _nodeToSegment = new Matrix4();
+let _warnedOverflow = false;
+
+/** Whether this draw colours by segment distance: the full mode, or the overlay. */
+export function segmentDistanceOn(material, modeName) {
+	return material.activeAttributeName === modeName
+		|| !!(material.segmentDistance && material.segmentDistance.overlay);
+}
+
+/** The material holding the segment-distance data for this draw; some passes draw with a copy. */
+export function segmentDistanceOwner(material, octree) {
+	if (material.segmentDistance) return material;
+	if (octree.material && octree.material.segmentDistance) return octree.material;
+	return null;
+}
+
+export class SegmentDistanceGpuData {
+
+	constructor() {
+		this.texture = createTexture(new Float32Array(SEGMENT_DISTANCE_TEXTURE_WIDTH * 4), 1);
+		this.generation = 0;
+		this.cursor = 0; // next free texel
+	}
+
+	/** Uploads the state's segments and drops every node list. */
+	reset(state) {
+		const n = state.segments.length / 6;
+		this.generation++;
+		this.cursor = 0;
+		this.ensure(2 * n);
+		const data = this.texture.image.data;
+		const s = state.segments, o = state.origin;
+		for (let i = 0;i < n;i++) {
+			const t = 8 * i;
+			data[t] = s[6 * i] - o[0];
+			data[t + 1] = s[6 * i + 1] - o[1];
+			data[t + 2] = s[6 * i + 2] - o[2];
+			data[t + 4] = s[6 * i + 3] - o[0];
+			data[t + 5] = s[6 * i + 4] - o[1];
+			data[t + 6] = s[6 * i + 5] - o[2];
+		}
+		this.cursor = 2 * n;
+		this.segmentTexels = 2 * n;
+		this.texture.needsUpdate = true;
+	}
+
+	/** Appends a node's segment indices; returns the first texel, or -1 if the texture is full. */
+	allocate(indices) {
+		const texels = Math.ceil(indices.length / 4);
+		if (!this.ensure(this.cursor + texels)) {
+			return -1;
+		}
+		const start = this.cursor;
+		this.texture.image.data.set(indices, 4 * start);
+		this.cursor += texels;
+		this.texture.needsUpdate = true;
+		return start;
+	}
+
+	/** Drops the node lists but keeps the segments; nodes resolve again. */
+	clearLists() {
+		this.generation++;
+		this.cursor = this.segmentTexels || 0;
+	}
+
+	ensure(texels) {
+		const rowsNeeded = Math.ceil(texels / SEGMENT_DISTANCE_TEXTURE_WIDTH) || 1;
+		const image = this.texture.image;
+		if (rowsNeeded <= image.height) return true;
+		if (rowsNeeded > MAX_ROWS) return false;
+		let rows = image.height;
+		while (rows < rowsNeeded) rows *= 2;
+		const data = new Float32Array(SEGMENT_DISTANCE_TEXTURE_WIDTH * 4 * Math.min(rows, MAX_ROWS));
+		data.set(image.data);
+		this.texture.image = {data, width: SEGMENT_DISTANCE_TEXTURE_WIDTH, height: Math.min(rows, MAX_ROWS)};
+		this.texture.needsUpdate = true;
+		return true;
+	}
+
+	dispose() {
+		this.texture.dispose();
+	}
+}
+
+function createTexture(data, height) {
+	const texture = new DataTexture(data, SEGMENT_DISTANCE_TEXTURE_WIDTH, height, RGBAFormat, FloatType);
+	texture.minFilter = NearestFilter;
+	texture.magFilter = NearestFilter;
+	texture.wrapS = ClampToEdgeWrapping;
+	texture.wrapT = ClampToEdgeWrapping;
+	texture.generateMipmaps = false;
+	texture.flipY = false;
+	texture.unpackAlignment = 1;
+	texture.needsUpdate = true;
+	return texture;
+}
+
+// Per-node uniforms: the node-to-segment matrix plus band, count and list offset.
+const NODE_UNIFORM_FLOATS = 16 + 3;
+
+/**
+ * Resolves every node of this draw before textures are uploaded, so lists
+ * appended now reach the GPU in the same frame. Fills the owner's stats.
+ */
+export function prepareSegmentDistance(octree, nodes, owner) {
+	const state = owner.segmentDistance;
+	const gpu = owner.segmentDistanceGpu;
+	const resolver = owner.segmentDistanceResolver;
+	const stats = owner.segmentDistanceStats = resetSegmentDistanceStats(owner.segmentDistanceStats);
+	const started = performance.now();
+	const uploadsBefore = gpu.texture.version;
+	if (!resolveAll(octree, nodes, state, gpu, resolver, stats)) {
+		// Texture full: drop every list and resolve this draw's nodes again.
+		gpu.clearLists();
+		resetSegmentDistanceStats(stats);
+		resolveAll(octree, nodes, state, gpu, resolver, stats);
+	}
+	stats.resolveMs = performance.now() - started;
+	stats.uploadedFloats = nodes.length * NODE_UNIFORM_FLOATS
+		+ (gpu.texture.version !== uploadsBefore ? gpu.texture.image.data.length : 0);
+}
+
+/** False when the texture ran out of room for a node's list. */
+function resolveAll(octree, nodes, state, gpu, resolver, stats) {
+	for (const node of nodes) {
+		let resolved = cachedResolution(node, state, gpu);
+		if (!resolved) {
+			resolved = resolveNode(octree, node, state, gpu, resolver);
+			if (resolved.indexTexel < 0) {
+				return false;
+			}
+			stats.resolvedNodes++;
+		}
+		countSegmentDistanceNode(stats, resolved);
+	}
+	return true;
+}
+
+function cachedResolution(node, state, gpu) {
+	const cached = node._segmentDistance;
+	const matrix = node.sceneNode ? node.sceneNode.matrixWorld : _identity;
+	if (cached && cached.state === state && cached.generation === gpu.generation
+		&& sameMatrix(cached.matrix, matrix.elements)) {
+		return cached;
+	}
+	return null;
+}
+
+function resolveNode(octree, node, state, gpu, resolver) {
+	const sceneMatrix = node.sceneNode ? node.sceneNode.matrixWorld : _identity;
+	const sphere = node.getBoundingSphere ? node.getBoundingSphere() : node.boundingSphere;
+	let center, radius;
+	if (sphere) {
+		_center.copy(sphere.center).applyMatrix4(octree.matrixWorld);
+		center = [_center.x, _center.y, _center.z];
+		radius = sphere.radius * octree.matrixWorld.getMaxScaleOnAxis();
+	} else {
+		_center.setFromMatrixPosition(sceneMatrix);
+		center = [_center.x, _center.y, _center.z];
+		radius = Infinity;
+	}
+
+	const res = resolver(node, {center, radius, state, octree});
+	let band = res.band;
+	let indices = band < 0 ? (res.indices || []) : [];
+	if (indices.length > state.maxSegmentsPerNode) {
+		// A custom resolver returned more than allowed: be conservative.
+		if (!_warnedOverflow) {
+			_warnedOverflow = true;
+			console.warn(`segment_distance: resolver returned ${indices.length} segments for a node (max ${state.maxSegmentsPerNode}); colouring it as band 0`);
+		}
+		band = 0;
+		indices = [];
+	}
+
+	const indexTexel = indices.length > 0 ? gpu.allocate(indices) : 0;
+
+	// node local → segment frame: translate(-origin) · sceneMatrix, in f64.
+	const o = state.origin;
+	_toSegmentFrame.makeTranslation(-o[0], -o[1], -o[2]);
+	_nodeToSegment.multiplyMatrices(_toSegmentFrame, sceneMatrix);
+
+	const resolved = {
+		state,
+		generation: gpu.generation,
+		matrix: Float64Array.from(sceneMatrix.elements),
+		nodeToSegment: Float32Array.from(_nodeToSegment.elements),
+		band,
+		count: indices.length,
+		indexTexel,
+		capped: !!res.capped,
+	};
+	node._segmentDistance = resolved;
+	return resolved;
+}
+
+function sameMatrix(cached, elements) {
+	for (let i = 0;i < 16;i++) {
+		if (cached[i] !== elements[i]) {
+			return false;
+		}
+	}
+	return true;
+}
+
+/** Per-node uniforms for one draw; `resolved` comes from prepareSegmentDistance. */
+export function applySegmentDistanceNodeUniforms(gl, shader, resolved) {
+	shader.setUniform1i("uDistNodeBand", resolved.band);
+	shader.setUniform1i("uSegDistSegmentCount", resolved.count);
+	shader.setUniform1i("uSegDistIndexTexel", resolved.indexTexel);
+	const l = shader.uniformLocations["uSegDistNodeToSegment"];
+	if (l) {
+		gl.uniformMatrix4fv(l, false, resolved.nodeToSegment);
+	}
+}
