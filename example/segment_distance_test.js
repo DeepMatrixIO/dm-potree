@@ -235,7 +235,9 @@ async function viewerChecks() {
 	const simplifyTolerance = Number(query.get("simplify")) || 0;
 	// ?coarse=0.1: coarsest tolerance for nodes with sparse points (see coarseSimplifyTolerance).
 	const coarseSimplifyTolerance = Math.max(simplifyTolerance, Number(query.get("coarse")) || 0);
-	pc.material.setSegmentDistance({segments, thresholds: THRESHOLDS, colors: COLORS, minDistance: 0.5, maxSegmentsPerNode, simplifyTolerance, coarseSimplifyTolerance, overlay});
+	// ?maxPointSize=2: cap the size of coloured points, px.
+	const maxPointSize = Number(query.get("maxPointSize")) || 0;
+	pc.material.setSegmentDistance({segments, thresholds: THRESHOLDS, colors: COLORS, minDistance: 0.5, maxSegmentsPerNode, simplifyTolerance, coarseSimplifyTolerance, maxPointSize, overlay});
 	if (!overlay) pc.material.activeAttributeName = SEGMENT_DISTANCE_MODE;
 
 	const errors = [];

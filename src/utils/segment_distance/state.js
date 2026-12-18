@@ -23,6 +23,8 @@ export const SEGMENT_DISTANCE_LIMIT_MAX_SEGS = 1024;
  * @param {number} [options.coarseSimplifyTolerance=simplifyTolerance] m; largest tolerance for
  *   coarse nodes. Nodes use the largest tolerance under a tenth of their point spacing
  *   (see levelForSpacing), so far-zoomed nodes measure fewer segments
+ * @param {number} [options.maxPointSize=0] px; draw points inside a threshold no larger than
+ *   this, so coarse levels of detail do not inflate the coloured area. 0 = no cap
  * @param {boolean} [options.overlay=false] keep the active colour mode and recolour only
  *   points inside a threshold (the safe colour is then unused)
  * @param {number} version
@@ -37,6 +39,7 @@ export function createSegmentDistanceState(options, version) {
 		gridCellSize,
 		simplifyTolerance = 0,
 		coarseSimplifyTolerance = simplifyTolerance,
+		maxPointSize = 0,
 		overlay = false,
 	} = options;
 
@@ -52,6 +55,9 @@ export function createSegmentDistanceState(options, version) {
 	}
 	if (!Number.isFinite(coarseSimplifyTolerance) || coarseSimplifyTolerance < simplifyTolerance) {
 		throw new Error('segment_distance: coarseSimplifyTolerance must be finite and >= simplifyTolerance');
+	}
+	if (!Number.isFinite(maxPointSize) || maxPointSize < 0) {
+		throw new Error('segment_distance: maxPointSize must be a finite number >= 0');
 	}
 	const maxSegs = Math.floor(maxSegmentsPerNode);
 	if (!(maxSegs >= 1 && maxSegs <= SEGMENT_DISTANCE_LIMIT_MAX_SEGS)) {
@@ -80,6 +86,7 @@ export function createSegmentDistanceState(options, version) {
 		maxSegmentsPerNode: maxSegs,
 		// Frame of the GPU copy (see gpu.js): keeps its 32-bit values corridor-sized.
 		origin: segs.length >= 3 ? [segs[0], segs[1], segs[2]] : [0, 0, 0],
+		maxPointSize,
 		overlay: !!overlay,
 		version,
 		grid: levels[0].grid,

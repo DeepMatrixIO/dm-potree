@@ -843,6 +843,8 @@ export class PointCloudMaterial extends RawShaderMaterial {
 	 *   segments first, so big nodes fit. Distances move by at most this much
 	 * @param {number} [options.version] bump to invalidate per-node caches; auto-incremented when omitted
 	 * @param {number} [options.gridCellSize] XY grid cell, m; default the last threshold, at least 1
+	 * @param {number} [options.maxPointSize=0] px; cap the size of points inside a threshold,
+	 *   so big points at coarse levels of detail do not inflate the coloured area. 0 = no cap
 	 * @param {boolean} [options.overlay=false] overlay on the active colour mode instead of
 	 *   replacing it: only points inside a threshold are recoloured, the rest keep their colour.
 	 *   No need to set activeAttributeName.

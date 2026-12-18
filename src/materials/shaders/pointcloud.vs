@@ -317,7 +317,7 @@ float segmentDistanceSq(vec3 p, vec3 a, vec3 b) {
 	return dot(d, d);
 }
 
-int getSegmentDistanceBand() {
+int computeSegmentDistanceBand() {
 	if(uDistNodeBand >= 0) {
 		return uDistNodeBand;
 	}
@@ -365,6 +365,15 @@ int getSegmentDistanceBand() {
 		}
 	}
 	return uSegDistThresholdCount;
+}
+
+uniform float uSegDistMaxPointSize; // px; 0 = no cap
+// This vertex's band once getColor() has measured it; -1 before.
+int segmentDistanceBand = -1;
+
+int getSegmentDistanceBand() {
+	segmentDistanceBand = computeSegmentDistanceBand();
+	return segmentDistanceBand;
 }
 
 vec3 getSegmentDistanceColor() {
@@ -2654,6 +2663,15 @@ void main() {
 	// vOpacity = 1.0;
 
 	vColor = getColor();
+
+#if defined(color_type_segment_distance) || defined(segment_distance_overlay)
+	// Coarse levels draw big points; capping the coloured ones keeps the
+	// coloured area close to the data instead of a splat's footprint.
+	if(uSegDistMaxPointSize > 0.0f && segmentDistanceBand >= 0 && segmentDistanceBand < uSegDistThresholdCount) {
+		gl_PointSize = min(gl_PointSize, uSegDistMaxPointSize);
+		vPointSize = gl_PointSize;
+	}
+#endif
 
 	// gl_Position = vec4(0.0, 0.0, 0.0, 1.0);
 	// gl_Position = vec4(position.xzy / 1000.0, 1.0 );

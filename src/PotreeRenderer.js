@@ -2098,11 +2098,13 @@ export class Renderer {
 					if (lColors) gl.uniform3fv(lColors, state.colorUniform);
 					shader.setUniform1i("uSegDistThresholdCount", state.thresholds.length);
 					shader.setUniform1f("uSegDistMinDistance", state.minDistance);
+					shader.setUniform1f("uSegDistMaxPointSize", state.maxPointSize);
 				} else {
 					// No data yet: every point grey.
 					if (lColors) gl.uniform3fv(lColors, SEGMENT_DISTANCE_NO_DATA_COLORS);
 					shader.setUniform1i("uSegDistThresholdCount", 0);
 					shader.setUniform1f("uSegDistMinDistance", 0);
+					shader.setUniform1f("uSegDistMaxPointSize", 0);
 				}
 			}
 
