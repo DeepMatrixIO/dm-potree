@@ -208,7 +208,9 @@ async function viewerChecks() {
 	const maxSegmentsPerNode = Number(query.get("maxSegs")) || 64;
 	// ?overlay=1: keep the cloud's own colouring, recolour only points within a threshold.
 	const overlay = query.get("overlay") === "1";
-	pc.material.setSegmentDistance({segments, thresholds: THRESHOLDS, colors: COLORS, minDistance: 0.5, maxSegmentsPerNode, overlay});
+	// ?simplify=0.02: merge nearly straight runs (see simplifyTolerance).
+	const simplifyTolerance = Number(query.get("simplify")) || 0;
+	pc.material.setSegmentDistance({segments, thresholds: THRESHOLDS, colors: COLORS, minDistance: 0.5, maxSegmentsPerNode, simplifyTolerance, overlay});
 	if (!overlay) pc.material.activeAttributeName = SEGMENT_DISTANCE_MODE;
 
 	const errors = [];
@@ -222,8 +224,8 @@ async function viewerChecks() {
 		errors.length ? errors.join('\n') : `${viewer.scene.pointclouds.length} cloud, no errors`);
 
 	// Single-band nodes vs bandAt on their real points.
-	// Capped nodes are coloured with their lower-bound band on purpose
-	// (conservative), so they are counted but not compared.
+	// Capped nodes measure only the segments nearest them (approximate),
+	// so they are counted but not compared.
 	let whole = 0, perPoint = 0, capped = 0, pointsChecked = 0, wrong = 0, unresolved = 0, outside = 0;
 	const v = new Vector3();
 	const c = new Vector3();
@@ -255,6 +257,10 @@ async function viewerChecks() {
 
 	report('frame time, mode off vs on', true,
 		`off ${off.toFixed(2)} ms/frame, on ${on.toFixed(2)} ms/frame (${pc.visibleNodes.length} visible nodes; headless timings are indicative only)`);
+
+	const st = pc.material.segmentDistanceStats;
+	report('per-draw stats (material.segmentDistanceStats)', !!st && st.nodes > 0,
+		st ? JSON.stringify(st) : 'no stats');
 
 	window.removeEventListener('error', onError);
 	window.removeEventListener('unhandledrejection', onError);

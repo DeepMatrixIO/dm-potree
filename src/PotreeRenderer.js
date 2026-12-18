@@ -8,6 +8,7 @@ import {FilterConstListType, FilterIntType} from "./utils/FilterConsts.js";
 import {PointCloudFilterList} from "./utils/Filter.js";
 import {Vector3} from "three";
 import {SEGMENT_DISTANCE_MODE} from "./utils/segment_distance/index.js";
+import {countSegmentDistanceNode, resetSegmentDistanceStats} from "./utils/segment_distance/stats.js";
 // import {LuminanceAlphaFormat, LuminanceFormat} from 'three';//deprecated since 152
 // import {RGFormat as LuminanceAlphaFormat, RedFormat as LuminanceFormat} from 'three';// TODO replace for the proper vaRIABLES AND gl.
 // import {RGFormat , RedFormat } from 'three';// TODO replace for the proper vaRIABLES AND gl.
@@ -615,6 +616,7 @@ function resolveSegmentDistanceNode(octree, node, state, resolver) {
 	const cached = node._segmentDistance;
 	if (cached && cached.state === state && cached.version === state.version
 		&& sameMatrix(cached.matrix, sceneMatrix.elements)) {
+		cached.fresh = false;
 		return cached;
 	}
 
@@ -630,6 +632,7 @@ function resolveSegmentDistanceNode(octree, node, state, resolver) {
 		radius = Infinity;
 	}
 
+	const started = performance.now();
 	const res = resolver(node, {center, radius, state, octree});
 	let band = res.band;
 	let count = 0;
@@ -673,6 +676,8 @@ function resolveSegmentDistanceNode(octree, node, state, resolver) {
 		local,
 		capped: !!res.capped,
 	};
+	resolved.resolveMs = performance.now() - started;
+	resolved.fresh = true;
 	node._segmentDistance = resolved;
 	return resolved;
 }
@@ -964,6 +969,9 @@ export class Renderer {
 		const segmentDistanceResolver = segmentDistance
 			? (material.segmentDistanceResolver || octree.material.segmentDistanceResolver)
 			: null;
+		const segmentDistanceStats = segmentDistance
+			? (material.segmentDistanceStats = resetSegmentDistanceStats(material.segmentDistanceStats))
+			: null;
 
 		let i = 0;
 		//nodes are rendered
@@ -1102,6 +1110,11 @@ export class Renderer {
 			{ // segment_distance colour mode: per-node band and node-local segments
 				if (segmentDistance) {
 					const resolved = resolveSegmentDistanceNode(octree, node, segmentDistance, segmentDistanceResolver);
+					countSegmentDistanceNode(segmentDistanceStats, resolved, resolved.count * 6);
+					if (resolved.fresh) {
+						segmentDistanceStats.resolvedNodes++;
+						segmentDistanceStats.resolveMs += resolved.resolveMs;
+					}
 					shader.setUniform1i("uDistNodeBand", resolved.band);
 					shader.setUniform1i("uSegDistSegmentCount", resolved.count);
 					if (resolved.count > 0) {
