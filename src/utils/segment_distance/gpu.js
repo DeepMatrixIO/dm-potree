@@ -11,7 +11,7 @@
 // gets a node-local → segment-frame matrix built in f64, so 32-bit floats only
 // ever hold corridor-sized values.
 
-import {ClampToEdgeWrapping, DataTexture, FloatType, Matrix4, NearestFilter, RGBAFormat, Vector3} from 'three';
+import {Box3, ClampToEdgeWrapping, DataTexture, FloatType, Matrix4, NearestFilter, RGBAFormat, Vector3} from 'three';
 
 import {pointSegmentDistanceSq} from './bands.js';
 import {countSegmentDistanceNode, resetSegmentDistanceStats} from './stats.js';
@@ -21,6 +21,7 @@ export const SEGMENT_DISTANCE_TEXTURE_WIDTH = 1024;
 const MAX_ROWS = 4096;
 
 const _center = new Vector3();
+const _box = new Box3();
 const _identity = new Matrix4();
 const _toSegmentFrame = new Matrix4();
 const _nodeToSegment = new Matrix4();
@@ -192,7 +193,7 @@ function resolveNode(octree, node, state, gpu, resolver) {
 		radius = Infinity;
 	}
 
-	const res = resolver(node, {center, radius, state, octree});
+	const res = resolver(node, {center, radius, box: worldBox(node, octree), state, octree});
 	let band = res.band;
 	let indices = band < 0 ? (res.indices || []) : [];
 	if (indices.length > state.maxSegmentsPerNode) {
@@ -226,6 +227,16 @@ function resolveNode(octree, node, state, gpu, resolver) {
 	};
 	node._segmentDistance = resolved;
 	return resolved;
+}
+
+/** The node's world AABB, or null when it has none. */
+function worldBox(node, octree) {
+	const box = node.getBoundingBox ? node.getBoundingBox() : node.boundingBox;
+	if (!box) {
+		return null;
+	}
+	_box.copy(box).applyMatrix4(octree.matrixWorld);
+	return {min: [_box.min.x, _box.min.y, _box.min.z], max: [_box.max.x, _box.max.y, _box.max.z]};
 }
 
 /**

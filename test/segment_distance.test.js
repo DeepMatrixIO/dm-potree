@@ -128,6 +128,51 @@ for (const minDistance of [0, 0.5]) {
 	});
 }
 
+for (const minDistance of [0, 0.5]) {
+	test(`box resolver agrees with bandAt inside every box (minDistance ${minDistance})`, () => {
+		const segs = randomSegments(150, 3);
+		const state = createSegmentDistanceState({
+			segments: segs, thresholds: T, colors: COLORS, minDistance, maxSegmentsPerNode: 256,
+		}, 1);
+		const rng = lcg(11);
+		let wholeNodes = 0, perPointNodes = 0;
+		for (let n = 0;n < 300;n++) {
+			const half = rng() * 4;
+			const c = [rng() * 160, rng() * 160, rng() * 20];
+			const box = {min: c.map((v) => v - half), max: c.map((v) => v + half)};
+			const res = resolveNodeSegments(c, half * Math.sqrt(3), state, box);
+			if (res.band >= 0) wholeNodes++; else perPointNodes++;
+			for (let p = 0;p < 40;p++) {
+				// Corners included: the farthest points of the box.
+				const pt = p < 8
+					? [p & 1 ? box.max[0] : box.min[0], p & 2 ? box.max[1] : box.min[1], p & 4 ? box.max[2] : box.min[2]]
+					: box.min.map((v, k) => v + rng() * (box.max[k] - v));
+				const expected = bandAt(pt, segs, T, minDistance);
+				if (res.band >= 0) {
+					assert.equal(res.band, expected, `box ${n} point ${p}`);
+				} else {
+					const sub = new Float64Array(res.indices.length * 6);
+					res.indices.forEach((i, k) => sub.set(segs.subarray(i * 6, i * 6 + 6), k * 6));
+					assert.equal(bandAt(pt, sub, T, minDistance), expected, `box ${n} point ${p} (per point)`);
+				}
+			}
+		}
+		assert.ok(wholeNodes > 0 && perPointNodes > 0, `both paths exercised (${wholeNodes} whole, ${perPointNodes} per point)`);
+	});
+}
+
+test('a box resolves to one band where its bounding sphere cannot', () => {
+	// Cube of half-size 1 centred 2.5 m from the line: the box spans 1.5–3.64 m
+	// (its farthest corner), the sphere 0.77–4.23 m. With thresholds [1, 1.4, 4]
+	// the box is all band 2; the sphere's range covers every band.
+	const thresholds = [1, 1.4, 4];
+	const state = createSegmentDistanceState({segments: ONE, thresholds, colors: [...COLORS]}, 1);
+	const c = [5, 2.5, 0];
+	const box = {min: [4, 1.5, -1], max: [6, 3.5, 1]};
+	assert.equal(resolveNodeSegments(c, Math.sqrt(3), state).band, -1);
+	assert.equal(resolveNodeSegments(c, Math.sqrt(3), state, box).band, 2);
+});
+
 test('nodes closer than minDistance always go per point', () => {
 	const state = createSegmentDistanceState({segments: ONE, thresholds: T, colors: COLORS, minDistance: 0.5}, 1);
 	// Sphere around (5, 0.2, 0) radius 0.1: every point is within 0.5 m (skipped → safe),
