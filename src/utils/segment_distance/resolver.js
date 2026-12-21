@@ -4,16 +4,16 @@
 // segment at distance dc from c, every point of the node lies within
 // [max(0, dc - h), dc + h] of that segment. If one band covers the whole range
 // of the nearest distance, the node is coloured with that band and the shader
-// skips the per-point work. Otherwise the shader measures each point against
-// the returned segments.
+// skips the per-point work. Otherwise the shader measures each point, finding
+// its nearby segments in the GPU grid (gpuGrid.js).
 
 import {bandOfDistance, pointSegmentDistanceSq} from './bands.js';
 
 /** Resolution of one node. */
-// {band: number, indices: number[], capped: boolean}
-//   band >= 0: the whole node is this band; band = -1: per point against `indices`.
-//   capped: more than maxSegmentsPerNode segments were relevant, so the node
-//   fell back to its lower-bound (most dangerous possible) band.
+// {band: number, indices: number[]}
+//   band >= 0: the whole node is this band; band = -1: the shader measures each
+//   point (it finds nearby segments in the GPU grid). `indices` lists the
+//   segments that can matter for the node, for callers that want them.
 
 /**
  * @param {number[]} center world [x, y, z] of the node's bounding sphere
@@ -21,7 +21,7 @@ import {bandOfDistance, pointSegmentDistanceSq} from './bands.js';
  * @param {object} state the material's segment-distance state (see PointCloudMaterial.setSegmentDistance)
  */
 export function resolveNodeSegments(center, radius, state) {
-	const {segments, thresholds, minDistance, maxSegmentsPerNode, grid} = state;
+	const {segments, thresholds, minDistance, grid} = state;
 	const safe = thresholds.length;
 	const last = thresholds[thresholds.length - 1];
 	const h = radius > 0 ? radius : 0;
@@ -54,19 +54,15 @@ export function resolveNodeSegments(center, radius, state) {
 	}
 
 	if (indices.length === 0) {
-		return {band: safe, indices, capped: false};
+		return {band: safe, indices};
 	}
 
 	const lowBand = bandOfDistance(minLo, thresholds);
 	if (!perPoint && lowBand === bandOfDistance(minHi, thresholds)) {
-		return {band: lowBand, indices: [], capped: false};
+		return {band: lowBand, indices: []};
 	}
 
-	if (indices.length > maxSegmentsPerNode) {
-		return {band: lowBand, indices: [], capped: true};
-	}
-
-	return {band: -1, indices, capped: false};
+	return {band: -1, indices};
 }
 
 /** The `segmentDistanceResolver(node, ctx)` hook the renderer calls by default. */

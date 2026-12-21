@@ -7,7 +7,7 @@
 // 3. Frame time with the mode on and off.
 
 import {Vector3} from 'three';
-import {Potree, Viewer, bandAt, SEGMENT_DISTANCE_MODE} from '../src/potree_module.js';
+import {Potree, Viewer, bandAt, createSegmentDistanceState, SEGMENT_DISTANCE_MODE, SEGMENT_GRID_TEX_WIDTH} from '../src/potree_module.js';
 import {Shaders} from '../src/materials/shaders/index.js';
 
 const results = {done: false, checks: []};
@@ -45,11 +45,9 @@ function gpuVsCpu() {
 		report('GPU band function vs bandAt (1,000 points)', false, 'band function not found in pointcloud.vs');
 		return;
 	}
-	const MAX_SEGS = 16;
 	const vs = `#version 300 es
 precision highp float;
 precision highp int;
-#define segment_distance_max_segs ${MAX_SEGS}
 in vec3 position;
 out float vBand;
 ${src.slice(start, end)}
@@ -65,11 +63,11 @@ void main() { c = vec4(1.0); }`;
 	const canvas = document.createElement('canvas');
 	const gl = canvas.getContext('webgl2');
 	const compile = (type, text) => {
-		const s = gl.createShader(type);
-		gl.shaderSource(s, text);
-		gl.compileShader(s);
-		if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
-		return s;
+		const sh = gl.createShader(type);
+		gl.shaderSource(sh, text);
+		gl.compileShader(sh);
+		if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(sh));
+		return sh;
 	};
 	const prog = gl.createProgram();
 	gl.attachShader(prog, compile(gl.VERTEX_SHADER, vs));
@@ -79,36 +77,64 @@ void main() { c = vec4(1.0); }`;
 	if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog));
 	gl.useProgram(prog);
 
-	// Node-local frame: a few metres, as the renderer uploads them.
+	// World segments at UTM scale; points stored node-local, as Potree does.
+	const OFFSET = [701380.41, 3144070.86, 234.15];
+	const NODE_ORIGIN = [OFFSET[0] + 13.37, OFFSET[1] + 7.5, OFFSET[2] + 1.25];
 	const rng = lcg(42);
-	const segCount = 12;
-	const segs = new Float32Array(segCount * 6);
+	const segCount = 200;
+	const segs = new Float64Array(segCount * 6);
 	for (let i = 0;i < segCount;i++) {
-		const x = rng() * 20, y = rng() * 20, z = rng() * 6;
-		segs.set([x, y, z, x + (rng() - 0.5) * 10, y + (rng() - 0.5) * 10, z + (rng() - 0.5) * 2], i * 6);
+		const x = rng() * 60, y = rng() * 60, z = rng() * 12;
+		segs.set([x, y, z, x + (rng() - 0.5) * 8, y + (rng() - 0.5) * 8, z + (rng() - 0.5) * 2].map((v, k) => v + OFFSET[k % 3]), i * 6);
 	}
-	segs.set([3, 3, 3, 3, 3, 3], 0); // a zero-length segment
+	segs.set([OFFSET[0] + 3, OFFSET[1] + 3, OFFSET[2] + 3, OFFSET[0] + 3, OFFSET[1] + 3, OFFSET[2] + 3], 0); // zero-length
 	const N = 1000;
-	const pts = new Float32Array(N * 3);
-	for (let i = 0;i < N;i++) pts.set([rng() * 24 - 2, rng() * 24 - 2, rng() * 8 - 1], i * 3);
+	const local = new Float32Array(N * 3);
+	const world = [];
+	for (let i = 0;i < N;i++) {
+		// Some points fall outside the segments' box (negative grid cells).
+		const w = [OFFSET[0] + rng() * 80 - 10, OFFSET[1] + rng() * 80 - 10, OFFSET[2] + rng() * 16 - 2];
+		world.push(w);
+		local.set([w[0] - NODE_ORIGIN[0], w[1] - NODE_ORIGIN[1], w[2] - NODE_ORIGIN[2]], i * 3);
+	}
 
+	const tex = (unit, data, height) => {
+		const t = gl.createTexture();
+		gl.activeTexture(gl.TEXTURE0 + unit);
+		gl.bindTexture(gl.TEXTURE_2D, t);
+		gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+		gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+		gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, SEGMENT_GRID_TEX_WIDTH, height, 0, gl.RGBA, gl.FLOAT, data);
+	};
 	const u = (name) => gl.getUniformLocation(prog, name);
-	const thr = new Float32Array(8); thr.set(THRESHOLDS);
 
 	let mismatches = 0, nearBoundary = 0, checked = 0;
 	for (const minDistance of [0, 0.5]) {
-		gl.uniform1fv(u('uSegDistThresholds[0]'), thr);
+		const state = createSegmentDistanceState({segments: segs, thresholds: THRESHOLDS, colors: COLORS, minDistance}, 1);
+		const g = state.gpuGrid;
+		tex(0, g.segData, g.segHeight);
+		tex(1, g.cellData, g.cellHeight);
+		tex(2, g.idxData, g.idxHeight);
+		gl.uniform1i(u('uSegDistSegTex'), 0);
+		gl.uniform1i(u('uSegDistCellTex'), 1);
+		gl.uniform1i(u('uSegDistIdxTex'), 2);
+		gl.uniform1f(u('uSegDistCellSize'), g.cellSize);
+		gl.uniform1i(u('uSegDistHashMask'), g.hashMask);
+		gl.uniform1fv(u('uSegDistThresholds[0]'), state.thresholdUniform);
 		gl.uniform1i(u('uSegDistThresholdCount'), THRESHOLDS.length);
 		gl.uniform1f(u('uSegDistMinDistance'), minDistance);
-		gl.uniform3fv(u('uSegDistSegments[0]'), segs);
-		gl.uniform1i(u('uSegDistSegmentCount'), segCount);
 		gl.uniform1i(u('uDistNodeBand'), -1);
+		// Node-local -> grid: translation by (node origin - grid origin), in float64.
+		gl.uniformMatrix4fv(u('uSegDistNodeToGrid'), false, new Float32Array([
+			1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0,
+			NODE_ORIGIN[0] - g.origin[0], NODE_ORIGIN[1] - g.origin[1], NODE_ORIGIN[2] - g.origin[2], 1,
+		]));
 
 		const vao = gl.createVertexArray();
 		gl.bindVertexArray(vao);
 		const vbo = gl.createBuffer();
 		gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
-		gl.bufferData(gl.ARRAY_BUFFER, pts, gl.STATIC_DRAW);
+		gl.bufferData(gl.ARRAY_BUFFER, local, gl.STATIC_DRAW);
 		const loc = gl.getAttribLocation(prog, 'position');
 		gl.enableVertexAttribArray(loc);
 		gl.vertexAttribPointer(loc, 3, gl.FLOAT, false, 0, 0);
@@ -129,27 +155,25 @@ void main() { c = vec4(1.0); }`;
 		gl.bindBuffer(gl.TRANSFORM_FEEDBACK_BUFFER, out);
 		gl.getBufferSubData(gl.TRANSFORM_FEEDBACK_BUFFER, 0, bands);
 
-		const segs64 = Float64Array.from(segs);
 		for (let i = 0;i < N;i++) {
-			const p = [pts[i * 3], pts[i * 3 + 1], pts[i * 3 + 2]];
-			const cpu = bandAt(p, segs64, THRESHOLDS, minDistance);
+			const cpu = bandAt(world[i], segs, THRESHOLDS, minDistance);
 			checked++;
 			if (cpu !== bands[i]) {
-				// float32 vs float64 can disagree within a hair of a threshold.
-				if (nearAnyEdge(p, segs64, minDistance)) nearBoundary++;
+				// float32 vs float64 can disagree within a hair of an edge.
+				if (nearAnyEdge(world[i], segs, minDistance)) nearBoundary++;
 				else mismatches++;
 			}
 		}
 	}
-	report('GPU band function vs bandAt (1,000 points × minDistance 0 / 0.5)', mismatches === 0,
-		`${checked} checked, ${mismatches} mismatches, ${nearBoundary} within 1e-4 m of a threshold`);
+	report('GPU grid lookup vs bandAt (1,000 UTM-scale points × minDistance 0 / 0.5)', mismatches === 0,
+		`${checked} checked, ${mismatches} mismatches, ${nearBoundary} within 1 mm of an edge`);
 }
 
 function nearAnyEdge(p, segs, minDistance) {
 	const edges = [...THRESHOLDS, minDistance];
 	for (let i = 0;i < segs.length / 6;i++) {
 		const d = Math.sqrt(distSq(p, segs, i));
-		if (edges.some((e) => Math.abs(d - e) < 1e-4)) return true;
+		if (edges.some((e) => Math.abs(d - e) < 1e-3)) return true;
 	}
 	return false;
 }
@@ -205,10 +229,9 @@ async function viewerChecks() {
 	const off = await timeFrames(viewer, 60);
 
 	const query = new URLSearchParams(location.search);
-	const maxSegmentsPerNode = Number(query.get("maxSegs")) || 64;
 	// ?overlay=1: keep the cloud's own colouring, recolour only points within a threshold.
 	const overlay = query.get("overlay") === "1";
-	pc.material.setSegmentDistance({segments, thresholds: THRESHOLDS, colors: COLORS, minDistance: 0.5, maxSegmentsPerNode, overlay});
+	pc.material.setSegmentDistance({segments, thresholds: THRESHOLDS, colors: COLORS, minDistance: 0.5, overlay});
 	if (!overlay) pc.material.activeAttributeName = SEGMENT_DISTANCE_MODE;
 
 	const errors = [];
@@ -222,16 +245,13 @@ async function viewerChecks() {
 		errors.length ? errors.join('\n') : `${viewer.scene.pointclouds.length} cloud, no errors`);
 
 	// Single-band nodes vs bandAt on their real points.
-	// Capped nodes are coloured with their lower-bound band on purpose
-	// (conservative), so they are counted but not compared.
-	let whole = 0, perPoint = 0, capped = 0, pointsChecked = 0, wrong = 0, unresolved = 0, outside = 0;
+	let whole = 0, perPoint = 0, pointsChecked = 0, wrong = 0, unresolved = 0, outside = 0;
 	const v = new Vector3();
 	const c = new Vector3();
 	let firstWrong = null;
 	for (const node of pc.visibleNodes) {
 		const r = node._segmentDistance;
 		if (!r) { unresolved++; continue; }
-		if (r.capped) { capped++; continue; }
 		if (r.band < 0) { perPoint++; continue; }
 		whole++;
 		const sphere = node.getBoundingSphere();
@@ -251,7 +271,7 @@ async function viewerChecks() {
 	}
 	report('single-band nodes agree with bandAt on pointclouds/modified',
 		wrong === 0 && whole > 0 && unresolved === 0,
-		`${whole} whole-node, ${perPoint} per-point, ${capped} capped (not compared), ${unresolved} unresolved; ${pointsChecked} points checked, ${wrong} wrong, ${outside} outside their node sphere${firstWrong ? '\n  first: ' + firstWrong : ''}`);
+		`${whole} whole-node, ${perPoint} per-point, ${unresolved} unresolved; ${pointsChecked} points checked, ${wrong} wrong, ${outside} outside their node sphere${firstWrong ? '\n  first: ' + firstWrong : ''}`);
 
 	report('frame time, mode off vs on', true,
 		`off ${off.toFixed(2)} ms/frame, on ${on.toFixed(2)} ms/frame (${pc.visibleNodes.length} visible nodes; headless timings are indicative only)`);

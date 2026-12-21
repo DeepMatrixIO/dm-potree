@@ -15,7 +15,8 @@ export {
 export {SegmentGrid} from './SegmentGrid.js';
 export {defaultSegmentDistanceResolver, resolveNodeSegments} from './resolver.js';
 export {
-	SEGMENT_DISTANCE_DEFAULT_MAX_SEGS,
-	SEGMENT_DISTANCE_LIMIT_MAX_SEGS,
+	SEGMENT_DISTANCE_MAX_CELL_ENTRIES,
+	SEGMENT_DISTANCE_MAX_PROBES,
 	createSegmentDistanceState,
 } from './state.js';
+export {SEGMENT_GRID_TEX_WIDTH, buildSegmentGridTextures, cellHash} from './gpuGrid.js';

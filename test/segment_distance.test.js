@@ -5,8 +5,10 @@ import assert from 'node:assert/strict';
 import {
 	bandAt,
 	bandOfDistance,
+	cellHash,
 	createSegmentDistanceState,
 	resolveNodeSegments,
+	SEGMENT_GRID_TEX_WIDTH,
 	SegmentGrid,
 } from '../src/utils/segment_distance/index.js';
 
@@ -102,7 +104,6 @@ for (const minDistance of [0, 0.5]) {
 			thresholds: T,
 			colors: COLORS,
 			minDistance,
-			maxSegmentsPerNode: 256,
 		}, 1);
 		const rng = lcg(5);
 		let wholeNodes = 0, perPointNodes = 0;
@@ -136,21 +137,93 @@ test('nodes closer than minDistance always go per point', () => {
 	assert.deepEqual(res.indices, [0]);
 });
 
-test('over maxSegmentsPerNode falls back to the lower-bound band', () => {
-	const many = [];
-	for (let i = 0;i < 10;i++) many.push(0, i * 0.1, 0, 10, i * 0.1, 0);
-	const state = createSegmentDistanceState({
-		segments: many, thresholds: T, colors: COLORS, maxSegmentsPerNode: 4,
-	}, 1);
-	const res = resolveNodeSegments([5, 2, 0], 1.5, state);
-	assert.equal(res.capped, true);
-	assert.equal(res.band, 0); // lowest bound is 0 m from the nearest line
-	assert.deepEqual(res.indices, []);
-});
-
 test('a node with nothing in reach is safe and needs no segments', () => {
 	const state = createSegmentDistanceState({segments: ONE, thresholds: T, colors: COLORS}, 1);
-	assert.deepEqual(resolveNodeSegments([5, 50, 0], 2, state), {band: 3, indices: [], capped: false});
+	assert.deepEqual(resolveNodeSegments([5, 50, 0], 2, state), {band: 3, indices: []});
+});
+
+// The shader's per-point lookup, step for step, in float32: the point's cell
+// and its 8 neighbours in the hashed grid, then the band rules.
+function shaderBand(worldPoint, state) {
+	const g = state.gpuGrid;
+	const f = Math.fround;
+	const W = SEGMENT_GRID_TEX_WIDTH;
+	const p = [f(worldPoint[0] - g.origin[0]), f(worldPoint[1] - g.origin[1]), f(worldPoint[2] - g.origin[2])];
+	const cx0 = Math.floor(f(p[0] / f(g.cellSize))), cy0 = Math.floor(f(p[1] / f(g.cellSize)));
+	const minSq = f(state.minDistance * state.minDistance);
+	let best = -1;
+	for (let dy = -1;dy <= 1;dy++) {
+		for (let dx = -1;dx <= 1;dx++) {
+			const cx = cx0 + dx, cy = cy0 + dy;
+			let h = cellHash(cx, cy, g.hashMask);
+			for (let probe = 0;probe < 64;probe++) {
+				const e = g.cellData.subarray(h * 4, h * 4 + 4);
+				if (e[3] <= 0) break;
+				if (e[0] === cx && e[1] === cy) {
+					for (let k = 0;k < e[3];k++) {
+						const idx = g.idxData[(e[2] + k) * 4];
+						const a = g.segData.subarray(idx * 8, idx * 8 + 3);
+						const b = g.segData.subarray(idx * 8 + 4, idx * 8 + 7);
+						const segs = new Float64Array([...a, ...b]);
+						const d2 = f(distSq(p, segs));
+						if (d2 < minSq) continue;
+						if (best < 0 || d2 < best) best = d2;
+					}
+					break;
+				}
+				h = (h + 1) & g.hashMask;
+			}
+		}
+	}
+	assert.ok(W > 0);
+	if (best < 0) return state.thresholds.length;
+	for (let i = 0;i < state.thresholds.length;i++) {
+		const t = f(state.thresholds[i]);
+		if (best <= f(t * t)) return i;
+	}
+	return state.thresholds.length;
+}
+
+function distSq(p, s) {
+	const ab = [s[3] - s[0], s[4] - s[1], s[5] - s[2]];
+	const ap = [p[0] - s[0], p[1] - s[1], p[2] - s[2]];
+	const l2 = ab[0] ** 2 + ab[1] ** 2 + ab[2] ** 2;
+	const t = l2 > 0 ? Math.min(1, Math.max(0, (ap[0] * ab[0] + ap[1] * ab[1] + ap[2] * ab[2]) / l2)) : 0;
+	return (ap[0] - t * ab[0]) ** 2 + (ap[1] - t * ab[1]) ** 2 + (ap[2] - t * ab[2]) ** 2;
+}
+
+function nearThreshold(point, segs, edges) {
+	for (let i = 0;i < segs.length / 6;i++) {
+		const d = Math.sqrt(distSq(point, segs.subarray(i * 6, i * 6 + 6)));
+		if (edges.some((e) => Math.abs(d - e) < 1e-3)) return true;
+	}
+	return false;
+}
+
+for (const [label, offset] of [['local', [0, 0, 0]], ['UTM-scale', [701380.41, 3144070.86, 234.15]]]) {
+	for (const minDistance of [0, 0.5]) {
+		test(`GPU grid lookup agrees with bandAt (${label} coordinates, minDistance ${minDistance})`, () => {
+			const local = randomSegments(300, 9);
+			const segs = local.map((v, i) => v + offset[i % 3]);
+			const state = createSegmentDistanceState({segments: segs, thresholds: T, colors: COLORS, minDistance}, 1);
+			const rng = lcg(21);
+			let wrong = 0, near = 0;
+			for (let n = 0;n < 4000;n++) {
+				// Includes points outside the segments' box (negative cells).
+				const pt = [rng() * 200 - 20 + offset[0], rng() * 200 - 20 + offset[1], rng() * 30 - 5 + offset[2]];
+				const expected = bandAt(pt, segs, T, minDistance);
+				if (shaderBand(pt, state) !== expected) {
+					if (nearThreshold(pt, segs, [...T, minDistance])) near++; else wrong++;
+				}
+			}
+			assert.equal(wrong, 0, `${wrong} wrong (${near} within 1 mm of an edge)`);
+		});
+	}
+}
+
+test('grid cells are never narrower than the last threshold', () => {
+	const state = createSegmentDistanceState({segments: ONE, thresholds: [1, 2, 5], colors: COLORS, gridCellSize: 2}, 1);
+	assert.equal(state.gpuGrid.cellSize, 5);
 });
 
 function lcg(seed) {

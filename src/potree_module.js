@@ -76,8 +76,10 @@ export {SpotLightHelper} from "./utils/SpotLightHelper.js";
 export {
 	SEGMENT_DISTANCE_MODE,
 	SEGMENT_DISTANCE_MAX_BANDS,
-	SEGMENT_DISTANCE_DEFAULT_MAX_SEGS,
-	SEGMENT_DISTANCE_LIMIT_MAX_SEGS,
+	SEGMENT_DISTANCE_MAX_CELL_ENTRIES,
+	SEGMENT_DISTANCE_MAX_PROBES,
+	SEGMENT_GRID_TEX_WIDTH,
+	buildSegmentGridTextures,
 	bandAt,
 	bandOfDistance,
 	nearestDistanceSq,

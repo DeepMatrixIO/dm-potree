@@ -281,24 +281,34 @@ float fetchLineDistanceFloat(int idx) {
 #endif
 
 // segment_distance colour mode: band by distance to 3D segments.
-// Segments arrive per node, in the node's local frame (same as `position`),
-// so 32-bit floats stay precise. uDistNodeBand >= 0 colours the whole node
-// (the CPU node check settled it); -1 measures each point.
-// Rules match bandAt() in src/utils/segment_distance/bands.js.
+// All segments live in float textures, relative to a grid origin so 32-bit
+// floats stay precise; an XY hash grid (cells >= the last threshold) lists
+// the segments per cell, so a point reads only its cell and the 8 around it.
+// uDistNodeBand >= 0 colours the whole node (the CPU node check settled it);
+// -1 measures each point. Rules match bandAt() in
+// src/utils/segment_distance/bands.js; the lookup matches gpuGrid.js.
 // segment_distance_overlay: keep the active colour mode and recolour only
 // points inside a threshold (see the end of getColor()).
 #if defined(color_type_segment_distance) || defined(segment_distance_overlay)
-#ifndef segment_distance_max_segs
-#define segment_distance_max_segs 64
-#endif
 #define SEGMENT_DISTANCE_MAX_BANDS 8
+#define SEGMENT_GRID_TEX_WIDTH 2048
+#define SEGMENT_DISTANCE_MAX_PROBES 64
+#define SEGMENT_DISTANCE_MAX_CELL_ENTRIES 1024
 uniform float uSegDistThresholds[SEGMENT_DISTANCE_MAX_BANDS];
 uniform int uSegDistThresholdCount;
 uniform vec3 uSegDistColors[SEGMENT_DISTANCE_MAX_BANDS + 1];
 uniform float uSegDistMinDistance;
-uniform vec3 uSegDistSegments[2 * segment_distance_max_segs];
-uniform int uSegDistSegmentCount;
 uniform int uDistNodeBand;
+uniform mat4 uSegDistNodeToGrid; // node-local position -> grid frame
+uniform float uSegDistCellSize;
+uniform int uSegDistHashMask;
+uniform sampler2D uSegDistSegTex;  // 2 texels per segment: a.xyz, b.xyz
+uniform sampler2D uSegDistCellTex; // hash slots: (cx, cy, start, count)
+uniform sampler2D uSegDistIdxTex;  // segment index per texel (r)
+
+vec4 segDistFetch(sampler2D tex, int i) {
+	return texelFetch(tex, ivec2(i % SEGMENT_GRID_TEX_WIDTH, i / SEGMENT_GRID_TEX_WIDTH), 0);
+}
 
 float segmentDistanceSq(vec3 p, vec3 a, vec3 b) {
 	vec3 ab = b - a;
@@ -312,20 +322,46 @@ int getSegmentDistanceBand() {
 	if(uDistNodeBand >= 0) {
 		return uDistNodeBand;
 	}
+	vec3 p = (uSegDistNodeToGrid * vec4(position, 1.0f)).xyz;
+	ivec2 c0 = ivec2(floor(p.xy / uSegDistCellSize));
+	uint mask = uint(uSegDistHashMask);
 	float minSq = uSegDistMinDistance * uSegDistMinDistance;
 	float best = -1.0f;
-	for(int i = 0; i < segment_distance_max_segs; i++) {
-		if(i >= uSegDistSegmentCount) {
-			break;
-		}
-		float d2 = segmentDistanceSq(position, uSegDistSegments[2 * i], uSegDistSegments[2 * i + 1]);
-		if(d2 < minSq) {
-			continue; // closer than minDistance: skipped for this point
-		}
-		if(best < 0.0f || d2 < best) {
-			best = d2;
+
+	for(int dy = -1; dy <= 1; dy++) {
+		for(int dx = -1; dx <= 1; dx++) {
+			ivec2 c = c0 + ivec2(dx, dy);
+			uint h = ((uint(c.x) * 73856093u) ^ (uint(c.y) * 19349663u)) & mask;
+			for(int probe = 0; probe < SEGMENT_DISTANCE_MAX_PROBES; probe++) {
+				vec4 e = segDistFetch(uSegDistCellTex, int(h));
+				if(e.w <= 0.0f) {
+					break; // empty slot: the cell holds no segment
+				}
+				if(int(e.x) == c.x && int(e.y) == c.y) {
+					int start = int(e.z);
+					int count = int(e.w);
+					for(int k = 0; k < SEGMENT_DISTANCE_MAX_CELL_ENTRIES; k++) {
+						if(k >= count) {
+							break;
+						}
+						int idx = int(segDistFetch(uSegDistIdxTex, start + k).r);
+						vec3 a = segDistFetch(uSegDistSegTex, 2 * idx).xyz;
+						vec3 b = segDistFetch(uSegDistSegTex, 2 * idx + 1).xyz;
+						float d2 = segmentDistanceSq(p, a, b);
+						if(d2 < minSq) {
+							continue; // closer than minDistance: skipped for this point
+						}
+						if(best < 0.0f || d2 < best) {
+							best = d2;
+						}
+					}
+					break;
+				}
+				h = (h + 1u) & mask;
+			}
 		}
 	}
+
 	if(best < 0.0f) {
 		return uSegDistThresholdCount;
 	}

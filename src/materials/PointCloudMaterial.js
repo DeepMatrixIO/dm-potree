@@ -15,7 +15,8 @@ import {FilterConstListType, FilterIntType, FilterOperationType, FilterRenderOpe
 import {ClassificationScheme} from "./ClassificationScheme.js";
 import {Gradients} from "./Gradients.js";
 import {defaultSegmentDistanceResolver} from "../utils/segment_distance/resolver.js";
-import {SEGMENT_DISTANCE_DEFAULT_MAX_SEGS, createSegmentDistanceState} from "../utils/segment_distance/state.js";
+import {createSegmentDistanceState} from "../utils/segment_distance/state.js";
+import {SEGMENT_GRID_TEX_WIDTH} from "../utils/segment_distance/gpuGrid.js";
 
 
 export class PointCloudMaterial extends RawShaderMaterial {
@@ -264,14 +265,19 @@ export class PointCloudMaterial extends RawShaderMaterial {
 		//2dTexture to store lineDistance filter values, overriding uniforms capacity
 		this.vectorTexture = [];
 
-		// segment_distance colour mode (activeAttributeName = 'segment_distance').
-		// State is set with setSegmentDistance(); the renderer uploads the
-		// uniforms and asks segmentDistanceResolver(node, ctx) which segments
-		// each node needs. Replace the resolver to change the node check.
+		// segment_distance colour mode (activeAttributeName = 'segment_distance',
+		// or the overlay). State is set with setSegmentDistance(); segments and
+		// their XY grid go to the GPU in these three float textures, reused
+		// across updates. segmentDistanceResolver(node, ctx) is the CPU node
+		// check that colours whole nodes; replace it to change that check.
 		this.segmentDistance = null;
 		this.segmentDistanceResolver = defaultSegmentDistanceResolver;
 		this._segmentDistanceVersion = 0;
-		this.setCustomDefine("segment_distance_max_segs", SEGMENT_DISTANCE_DEFAULT_MAX_SEGS);
+		this.segmentDistanceTextures = {
+			seg: PointCloudMaterial.createFloatDataTexture(),
+			cell: PointCloudMaterial.createFloatDataTexture(),
+			idx: PointCloudMaterial.createFloatDataTexture(),
+		};
 
 
 		this.classification = ClassificationScheme.DEFAULT;
@@ -835,10 +841,8 @@ export class PointCloudMaterial extends RawShaderMaterial {
 	 * @param {number[]} options.thresholds 1..8 ascending distances, m
 	 * @param {Array} options.colors thresholds.length + 1 colours in 0..1, the last for safe
 	 * @param {number} [options.minDistance=0]
-	 * @param {number} [options.maxSegmentsPerNode=64] shader array size (recompiles when changed);
-	 *   nodes needing more fall back to their lower-bound band
 	 * @param {number} [options.version] bump to invalidate per-node caches; auto-incremented when omitted
-	 * @param {number} [options.gridCellSize] XY grid cell, m; default the last threshold, at least 1
+	 * @param {number} [options.gridCellSize] XY grid cell, m; default and minimum the last threshold
 	 * @param {boolean} [options.overlay=false] overlay on the active colour mode instead of
 	 *   replacing it: only points inside a threshold are recoloured, the rest keep their colour.
 	 *   No need to set activeAttributeName.
@@ -853,21 +857,37 @@ export class PointCloudMaterial extends RawShaderMaterial {
 			if (version === undefined || version === null) {
 				version = this._segmentDistanceVersion + 1;
 			}
-			this.segmentDistance = createSegmentDistanceState(options, version);
-			this._segmentDistanceVersion = version;
+			const state = createSegmentDistanceState(options, version);
+			const g = state.gpuGrid;
+			const t = this.segmentDistanceTextures;
+			setFloatTextureData(t.seg, g.segData, g.segHeight);
+			setFloatTextureData(t.cell, g.cellData, g.cellHeight);
+			setFloatTextureData(t.idx, g.idxData, g.idxHeight);
+			state.textures = t;
 
-			const maxSegs = this.segmentDistance.maxSegmentsPerNode;
-			if (this.customDefines.get("segment_distance_max_segs") !== maxSegs) {
-				this.setCustomDefine("segment_distance_max_segs", maxSegs);
-				this.updateShaderSource();
-			}
-			this.setSegmentDistanceOverlayDefine(this.segmentDistance.overlay);
+			this.segmentDistance = state;
+			this._segmentDistanceVersion = version;
+			this.setSegmentDistanceOverlayDefine(state.overlay);
 		}
 
 		this.dispatchEvent({
 			type: 'material_property_changed',
 			target: this,
 		});
+	}
+
+	/** A 1×1 RGBA float DataTexture, nearest-sampled, for texelFetch data. */
+	static createFloatDataTexture() {
+		const texture = new DataTexture(new Float32Array(4), 1, 1, RGBAFormat, FloatType);
+		texture.minFilter = NearestFilter;
+		texture.magFilter = NearestFilter;
+		texture.wrapS = ClampToEdgeWrapping;
+		texture.wrapT = ClampToEdgeWrapping;
+		texture.generateMipmaps = false;
+		texture.flipY = false;
+		texture.unpackAlignment = 1;
+		texture.needsUpdate = true;
+		return texture;
 	}
 
 	setSegmentDistanceOverlayDefine(on) {
@@ -1891,4 +1911,9 @@ export class PointCloudMaterial extends RawShaderMaterial {
 	// copy(from){
 	// 	this.copyFrom(from);
 	// }
+}
+
+function setFloatTextureData(texture, data, height) {
+	texture.image = {data, width: SEGMENT_GRID_TEX_WIDTH, height};
+	texture.needsUpdate = true;
 }

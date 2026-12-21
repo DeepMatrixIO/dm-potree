@@ -575,12 +575,9 @@ class WebGLBuffer {
 // segment_distance colour mode helpers
 
 const _segDistCenter = new Vector3();
-const _segDistA = new Vector3();
-const _segDistB = new Vector3();
-const _segDistInv = new Matrix4();
 const _segDistIdentity = new Matrix4();
+const _segDistNodeToGrid = new Float32Array(16);
 const SEGMENT_DISTANCE_NO_DATA_COLORS = new Float32Array(27).fill(0.5);
-let _segDistWarnedOverflow = false;
 
 /** Whether this draw colours by segment distance: the full mode, or the overlay. */
 function segmentDistanceOn(material) {
@@ -607,74 +604,49 @@ function sameMatrix(cached, elements) {
 }
 
 /**
- * Per-node resolution (band, local segments), cached on the node by state and
- * version, and recomputed if the node's world matrix changed.
+ * The node's band from the CPU node check (>= 0: whole node; -1: per point),
+ * cached on the node by state and version, and recomputed if the node moved.
  */
-function resolveSegmentDistanceNode(octree, node, state, resolver) {
+function resolveSegmentDistanceBand(octree, node, state, resolver) {
 	const sceneMatrix = node.sceneNode ? node.sceneNode.matrixWorld : _segDistIdentity;
 	const cached = node._segmentDistance;
 	if (cached && cached.state === state && cached.version === state.version
 		&& sameMatrix(cached.matrix, sceneMatrix.elements)) {
-		return cached;
+		return cached.band;
 	}
 
 	const sphere = node.getBoundingSphere ? node.getBoundingSphere() : node.boundingSphere;
-	let center, radius;
+	let band = -1;
 	if (sphere) {
 		_segDistCenter.copy(sphere.center).applyMatrix4(octree.matrixWorld);
-		center = [_segDistCenter.x, _segDistCenter.y, _segDistCenter.z];
-		radius = sphere.radius * octree.matrixWorld.getMaxScaleOnAxis();
-	} else {
-		_segDistCenter.setFromMatrixPosition(sceneMatrix);
-		center = [_segDistCenter.x, _segDistCenter.y, _segDistCenter.z];
-		radius = Infinity;
+		const center = [_segDistCenter.x, _segDistCenter.y, _segDistCenter.z];
+		const radius = sphere.radius * octree.matrixWorld.getMaxScaleOnAxis();
+		const res = resolver(node, {center, radius, state, octree});
+		band = res && Number.isInteger(res.band) ? res.band : -1;
 	}
 
-	const res = resolver(node, {center, radius, state, octree});
-	let band = res.band;
-	let count = 0;
-	let local = null;
-
-	if (band < 0) {
-		const indices = res.indices || [];
-		if (indices.length > state.maxSegmentsPerNode) {
-			// A custom resolver returned more than the shader holds: be conservative.
-			if (!_segDistWarnedOverflow) {
-				_segDistWarnedOverflow = true;
-				console.warn(`segment_distance: resolver returned ${indices.length} segments for a node (max ${state.maxSegmentsPerNode}); colouring it as band 0`);
-			}
-			band = 0;
-		} else {
-			// Into the node's local frame, the frame of `position` in the shader.
-			_segDistInv.copy(sceneMatrix).invert();
-			const segs = state.segments;
-			count = indices.length;
-			local = new Float32Array(count * 6);
-			for (let k = 0;k < count;k++) {
-				const o = indices[k] * 6;
-				_segDistA.set(segs[o], segs[o + 1], segs[o + 2]).applyMatrix4(_segDistInv);
-				_segDistB.set(segs[o + 3], segs[o + 4], segs[o + 5]).applyMatrix4(_segDistInv);
-				local[k * 6 + 0] = _segDistA.x;
-				local[k * 6 + 1] = _segDistA.y;
-				local[k * 6 + 2] = _segDistA.z;
-				local[k * 6 + 3] = _segDistB.x;
-				local[k * 6 + 4] = _segDistB.y;
-				local[k * 6 + 5] = _segDistB.z;
-			}
-		}
-	}
-
-	const resolved = {
+	node._segmentDistance = {
 		state,
 		version: state.version,
 		matrix: Float64Array.from(sceneMatrix.elements),
 		band,
-		count,
-		local,
-		capped: !!res.capped,
 	};
-	node._segmentDistance = resolved;
-	return resolved;
+	return band;
+}
+
+/**
+ * Node-local position -> grid frame (world minus the grid origin), worked
+ * out in float64 so only a small translation reaches the float32 uniform.
+ */
+function nodeToGridMatrix(node, origin) {
+	const e = node.sceneNode ? node.sceneNode.matrixWorld.elements : _segDistIdentity.elements;
+	for (let i = 0;i < 16;i++) {
+		_segDistNodeToGrid[i] = e[i];
+	}
+	_segDistNodeToGrid[12] = e[12] - origin[0] * e[15];
+	_segDistNodeToGrid[13] = e[13] - origin[1] * e[15];
+	_segDistNodeToGrid[14] = e[14] - origin[2] * e[15];
+	return _segDistNodeToGrid;
 }
 
 export class Renderer {
@@ -1099,20 +1071,21 @@ export class Renderer {
 			//end of clipPolygons
 			///////////////////////////////////////
 
-			{ // segment_distance colour mode: per-node band and node-local segments
+			{ // segment_distance colour mode: per-node band and node-to-grid transform
 				if (segmentDistance) {
-					const resolved = resolveSegmentDistanceNode(octree, node, segmentDistance, segmentDistanceResolver);
-					shader.setUniform1i("uDistNodeBand", resolved.band);
-					shader.setUniform1i("uSegDistSegmentCount", resolved.count);
-					if (resolved.count > 0) {
-						const lSegments = shader.uniformLocations["uSegDistSegments[0]"];
-						if (lSegments) {
-							gl.uniform3fv(lSegments, resolved.local);
+					const band = resolveSegmentDistanceBand(octree, node, segmentDistance, segmentDistanceResolver);
+					shader.setUniform1i("uDistNodeBand", band);
+					if (band < 0) {
+						const lNodeToGrid = shader.uniformLocations["uSegDistNodeToGrid"];
+						if (lNodeToGrid) {
+							// Translation is relative to the grid origin; that is
+							// small, so the float32 upload stays precise.
+							const m = nodeToGridMatrix(node, segmentDistance.gpuGrid.origin);
+							gl.uniformMatrix4fv(lNodeToGrid, false, m);
 						}
 					}
 				} else if (segmentDistanceModeOn) {
 					shader.setUniform1i("uDistNodeBand", 0);
-					shader.setUniform1i("uSegDistSegmentCount", 0);
 				}
 			}
 
@@ -2198,6 +2171,8 @@ export class Renderer {
 					if (lColors) gl.uniform3fv(lColors, state.colorUniform);
 					shader.setUniform1i("uSegDistThresholdCount", state.thresholds.length);
 					shader.setUniform1f("uSegDistMinDistance", state.minDistance);
+					shader.setUniform1f("uSegDistCellSize", state.gpuGrid.cellSize);
+					shader.setUniform1i("uSegDistHashMask", state.gpuGrid.hashMask);
 				} else {
 					// No data yet: every point grey.
 					if (lColors) gl.uniform3fv(lColors, SEGMENT_DISTANCE_NO_DATA_COLORS);
@@ -2415,6 +2390,32 @@ export class Renderer {
 				gl.activeTexture(gl.TEXTURE0 + currentTextureBindingPoint);
 				gl.bindTexture(lineDistanceTexture.target, lineDistanceTexture.id);
 				currentTextureBindingPoint++;
+			}
+
+			{ // segment_distance grid textures (segments, hash cells, indices)
+				const state = activeSegmentDistance(material, octree);
+				if (state && state.textures) {
+					const bindings = [
+						["uSegDistSegTex", state.textures.seg],
+						["uSegDistCellTex", state.textures.cell],
+						["uSegDistIdxTex", state.textures.idx],
+					];
+					for (const [name, texture] of bindings) {
+						if (shader.uniformLocations[name] == null) {
+							continue;
+						}
+						let webglTexture = this.textures.get(texture);
+						if (!webglTexture) {
+							webglTexture = new WebGLTexture(gl, texture);
+							this.textures.set(texture, webglTexture);
+						}
+						webglTexture.update();
+						shader.setUniform1i(name, currentTextureBindingPoint);
+						gl.activeTexture(gl.TEXTURE0 + currentTextureBindingPoint);
+						gl.bindTexture(webglTexture.target, webglTexture.id);
+						currentTextureBindingPoint++;
+					}
+				}
 			}
 
 
