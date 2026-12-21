@@ -2,7 +2,7 @@ import {Vector3, SphereGeometry, MeshBasicMaterial, Mesh} from 'three';
 // Import directly from src/ for unbundled, non-minified debugging & live HMR in Vite dev:
 // import {Potree, PScene, Viewer, Profile, Measure} from '../dist/potree_module.js';
 import {Potree, PScene, Viewer, Profile, Measure} from '../src/potree_module.js';
-import {extractZAtXY, extractZBatchAtXY, extractZHistogramAtXY, extractZHistogramBatchAtXY, extractZCircleAtXY} from '../src/utils/pointcloud_tools.js';
+import {extractZAtXY, extractZBatchAtXY, extractZHistogramAtXY, extractZHistogramBatchAtXY, extractZCircleAtXY, clearPointCloudToolCaches} from '../src/utils/pointcloud_tools.js';
 import {VolumeLineTool} from '../src/utils/VolumeLineTool.js';
 import {SphereVolume} from '../src/utils/Volume.js';
 import {TetrahedralBoxTool, TetTool} from '../src/utils/TetrahedralBoxTool.js';
@@ -407,20 +407,15 @@ function init() {
 			run: async () => {
 				log("Clearing all drawings, paths, volumes and measurements...");
 				try {
+					clearExtractedZMarkers();
 					sceneSG.removeAllMeasurements();
 					while (sceneSG.profiles && sceneSG.profiles.length > 0) {
 						sceneSG.removeProfile(sceneSG.profiles[0]);
 					}
-					if (window.__extractedZMarkers) {
-						for (const m of window.__extractedZMarkers) {
-							if (sceneSG.measurements && sceneSG.measurements.includes(m)) {
-								sceneSG.removeMeasurement(m);
-							} else {
-								sceneSG.scene.remove(m);
-							}
-						}
-						window.__extractedZMarkers = [];
-					}
+					clearPointCloudToolCaches(viewer);
+					window.__lastExtractZResult = null;
+					window.__lastExtractZCircleResult = null;
+					window.__lastExtractZBatchResult = null;
 					if (viewer._profileWindow) {
 						viewer._profileWindow.hide();
 					}
@@ -1696,6 +1691,29 @@ function init() {
 		});
 	}
 
+	function disposeMeasureResources(m) {
+		if (!m) return;
+		if (typeof m.traverse === 'function') {
+			m.traverse((child) => {
+				if (!child) return;
+				if (child.geometry && typeof child.geometry.dispose === 'function') {
+					child.geometry.dispose();
+				}
+				if (child.material) {
+					if (child.material.map && typeof child.material.map.dispose === 'function') {
+						child.material.map.dispose();
+					}
+					if (typeof child.material.dispose === 'function') {
+						child.material.dispose();
+					}
+				}
+			});
+		}
+		if (m.sphereGeometry && typeof m.sphereGeometry.dispose === 'function') {
+			m.sphereGeometry.dispose();
+		}
+	}
+
 	function clearExtractedZMarkers() {
 		if (!window.__extractedZMarkers) {
 			window.__extractedZMarkers = [];
@@ -1707,6 +1725,7 @@ function init() {
 			} else if (sceneSG.scene) {
 				sceneSG.scene.remove(prev);
 			}
+			disposeMeasureResources(prev);
 		}
 	}
 
@@ -2018,7 +2037,8 @@ function init() {
 			outputBox.style.display = 'block';
 			outputBox.innerHTML =
 				`<div style="color:#2dd4bf;font-weight:700;margin-bottom:4px;">⭕ 3m Z-Circle Outline (${circleResult.numVertices} vertices @ ${circleResult.actualStep.toFixed(2)}m step, C=${circleResult.circumference.toFixed(2)}m)</div>` +
-				`<div style="margin-bottom:4px;font-size:10.5px;"><b>Center XY:</b> (${circleResult.centerX.toFixed(3)}, ${circleResult.centerY.toFixed(3)}) | <b>Outline Z Range:</b> [${ringMinZ.toFixed(3)}m .. ${ringMaxZ.toFixed(3)}m] | <b>Octree Nodes Reused:</b> ${summary.uniqueNodesQueued} (${summary.elapsedMs} ms)</div>` +
+				`<div style="margin-bottom:4px;font-size:10.5px;"><b>Center XY:</b> (${circleResult.centerX.toFixed(3)}, ${circleResult.centerY.toFixed(3)}) | <b>Outline Z Range:</b> [${ringMinZ.toFixed(3)}m .. ${ringMaxZ.toFixed(3)}m]</div>` +
+				`<div style="margin-bottom:4px;font-size:10.5px;color:#38bdf8;"><b>RAM Nodes Reused:</b> ${summary.ramNodesReused ?? summary.uniqueNodesQueued} | <b>HTTP Range Requests:</b> ${summary.httpRangeRequests ?? 0} (saved ${summary.nodesCoalescedSaved ?? 0} coalesced, ${summary.duplicateLoadsSkipped ?? 0} dupes skipped) | <b>Time:</b> ${summary.elapsedMs} ms</div>` +
 				`<div style="max-height:110px;overflow-y:auto;font-size:10.5px;line-height:1.35;">${rowsHtml}</div>`;
 		}
 
@@ -2076,7 +2096,7 @@ function init() {
 		renderExtractedZCircleOutline(circleResult, selectedMode);
 
 		const s = circleResult.summary;
-		log(`SUCCESS: Drew virtual horizontal circle (radius=${radius.toFixed(1)}m, step=${step.toFixed(2)}m → ${circleResult.numVertices} outline vertices) around ${sourceLabel} XY=(${circleResult.centerX.toFixed(3)}, ${circleResult.centerY.toFixed(3)}) via extractZBatchAtXY (${s.totalPointsExtracted} pts across ${s.uniqueNodesQueued} unique octree nodes in ${s.elapsedMs}ms).`, "success");
+		log(`SUCCESS: Drew virtual horizontal circle (radius=${radius.toFixed(1)}m, step=${step.toFixed(2)}m → ${circleResult.numVertices} outline vertices) around ${sourceLabel} XY=(${circleResult.centerX.toFixed(3)}, ${circleResult.centerY.toFixed(3)}) in ${s.elapsedMs}ms (${s.totalPointsExtracted} pts | RAM nodes reused=${s.ramNodesReused ?? s.uniqueNodesQueued} | HTTP Range requests=${s.httpRangeRequests ?? 0}, coalesced saved=${s.nodesCoalescedSaved ?? 0}).`, "success");
 		setPassState('extract-z-xy', true);
 	}
 
@@ -2328,7 +2348,7 @@ function init() {
 
 					outputBox.style.display = 'block';
 					outputBox.innerHTML =
-						`<div style="color:#38bdf8;font-weight:700;margin-bottom:4px;">Batch Collection: ${summary.numMatchedQueries}/${summary.numQueries} XY points | ${summary.totalPointsExtracted} pts | ${summary.uniqueNodesQueued} unique octree nodes | ${summary.elapsedMs} ms</div>` +
+						`<div style="color:#38bdf8;font-weight:700;margin-bottom:4px;">Batch Collection: ${summary.numMatchedQueries}/${summary.numQueries} XY points | ${summary.totalPointsExtracted} pts | RAM nodes: ${summary.ramNodesReused ?? summary.uniqueNodesQueued} | HTTP Range Reqs: ${summary.httpRangeRequests ?? 0} | ${summary.elapsedMs} ms</div>` +
 						`<div style="max-height:110px;overflow-y:auto;font-size:10.5px;line-height:1.35;">${rowsHtml}</div>`;
 				}
 
@@ -2344,7 +2364,7 @@ function init() {
 					viewer.requestRender();
 				}
 
-				log(`SUCCESS: Batch extracted ${summary.numMatchedQueries}/${summary.numQueries} XY points (${summary.totalPointsExtracted} total points) in ${summary.elapsedMs}ms reusing ${summary.uniqueNodesQueued} unique octree nodes (max level=${summary.highestLevelServed}).`, "success");
+				log(`SUCCESS: Batch extracted ${summary.numMatchedQueries}/${summary.numQueries} XY points (${summary.totalPointsExtracted} total points) in ${summary.elapsedMs}ms (RAM nodes reused=${summary.ramNodesReused ?? summary.uniqueNodesQueued}, HTTP Range requests=${summary.httpRangeRequests ?? 0}, coalesced saved=${summary.nodesCoalescedSaved ?? 0}).`, "success");
 				setPassState('extract-z-xy', true);
 			} catch (err) {
 				log("ERROR in batch Z extraction: " + err.message, "error");

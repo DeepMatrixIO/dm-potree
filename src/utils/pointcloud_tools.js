@@ -1,7 +1,276 @@
-import { Box2, Vector3 } from 'three';
+import { Box2, Matrix4, Vector3 } from 'three';
+import { Points } from '../Points.js';
 import { ProfileRequest } from '../ProfileRequest.js';
 import { Profile } from './Profile.js';
 import { ProfileFakeOctree } from '../viewer/profile.js';
+
+// Fixed-capacity reusable scratch buffer for sorting Z values (median & upward histogram)
+// Avoids allocating/GC-ing new arrays on every point query.
+const FIXED_Z_BUFFER_CAPACITY = 65536;
+const SHARED_Z_SCRATCH_BUFFER = new Float32Array(FIXED_Z_BUFFER_CAPACITY);
+
+// Bounded ring buffer of non-visible octree nodes loaded specifically by query requests.
+// Keeps reuse fast for consecutive nearby queries while strictly bounding browser RAM & GPU memory.
+const MAX_RETAINED_QUERY_NODES = 24;
+const QUERY_LOADED_NODE_RING = [];
+
+/**
+ * Creates a zero-WebGL lightweight point accumulator compatible with ProfileFakeOctree.points.
+ * Avoids allocating a PointCloudMaterial, DataTextures, and 100,000-point BufferGeometry.
+ */
+function createLightweightFakeOctree(pointcloud) {
+	return {
+		isLightweightFakeOctree: true,
+		trueOctree: pointcloud,
+		pcoGeometry: pointcloud ? pointcloud.pcoGeometry : null,
+		points: [],
+		addPoints(data) {
+			if (data && data.numPoints > 0) {
+				this.points.push(data);
+			}
+		},
+		dispose() {
+			for (let i = 0; i < this.points.length; i++) {
+				const p = this.points[i];
+				if (p) {
+					p.data = {};
+					p.numPoints = 0;
+				}
+			}
+			this.points.length = 0;
+		},
+	};
+}
+
+/**
+ * Disposes and clears all point buffers inside a fakeOctrees Map (or array of Maps).
+ */
+function disposeFakeOctreeMap(fakeOctreeMap) {
+	if (!fakeOctreeMap || typeof fakeOctreeMap.values !== 'function') return;
+	for (const fo of fakeOctreeMap.values()) {
+		if (!fo) continue;
+		if (typeof fo.dispose === 'function') {
+			fo.dispose();
+		}
+		if (Array.isArray(fo.points)) {
+			for (let i = 0; i < fo.points.length; i++) {
+				if (fo.points[i]) {
+					fo.points[i].data = {};
+					fo.points[i].numPoints = 0;
+				}
+			}
+			fo.points.length = 0;
+		}
+	}
+	fakeOctreeMap.clear();
+}
+
+/**
+ * Disposes Three.js geometries and materials on a Profile instance when it is not attached to the scene.
+ */
+function disposeProfileResources(profile) {
+	if (!profile) return;
+	if (profile.sphereGeometry && typeof profile.sphereGeometry.dispose === 'function') {
+		profile.sphereGeometry.dispose();
+	}
+	if (Array.isArray(profile.spheres)) {
+		for (const s of profile.spheres) {
+			if (s && s.geometry && typeof s.geometry.dispose === 'function') s.geometry.dispose();
+			if (s && s.material && typeof s.material.dispose === 'function') s.material.dispose();
+		}
+		profile.spheres.length = 0;
+	}
+	if (Array.isArray(profile.edges)) {
+		for (const e of profile.edges) {
+			if (e && e.geometry && typeof e.geometry.dispose === 'function') e.geometry.dispose();
+			if (e && e.material && typeof e.material.dispose === 'function') e.material.dispose();
+		}
+		profile.edges.length = 0;
+	}
+	if (Array.isArray(profile.boxes)) {
+		for (const b of profile.boxes) {
+			if (b && b.geometry && typeof b.geometry.dispose === 'function') b.geometry.dispose();
+			if (b && b.material && typeof b.material.dispose === 'function') b.material.dispose();
+		}
+		profile.boxes.length = 0;
+	}
+}
+
+/**
+ * Collects the set of all currently loaded OctreeGeometryNodes across the given pointclouds,
+ * plus the set of geometry nodes currently visible on screen.
+ */
+function snapshotLoadedOctreeNodes(pointclouds) {
+	const preLoaded = new Set();
+	const visibleSet = new Set();
+
+	for (const pc of pointclouds) {
+		if (!pc || !pc.pcoGeometry || !pc.pcoGeometry.root) continue;
+
+		if (Array.isArray(pc.visibleNodes)) {
+			for (const vn of pc.visibleNodes) {
+				if (!vn) continue;
+				visibleSet.add(vn);
+				if (vn.geometryNode) visibleSet.add(vn.geometryNode);
+			}
+		}
+
+		const stack = [pc.pcoGeometry.root];
+		const visited = new Set();
+		while (stack.length > 0) {
+			const node = stack.pop();
+			if (!node || visited.has(node)) continue;
+			visited.add(node);
+			if (node.loaded) {
+				preLoaded.add(node);
+			}
+			if (node.children) {
+				for (let i = 0; i < 8; i++) {
+					const child = node.children[i];
+					if (child) stack.push(child);
+				}
+			}
+		}
+	}
+
+	return { preLoaded, visibleSet };
+}
+
+/**
+ * Preserves the viewer's LRU and enforces a strict memory cap on any octree nodes loaded during a query.
+ * If `clearAllQueryNodes` is true (or `options.clearLoadedNodesOnFinish === true`), all non-visible
+ * nodes loaded by the query are disposed immediately. Otherwise, only up to `maxRetainedNodes` (default 24)
+ * non-visible query nodes are kept in a fixed-size ring buffer and older ones are disposed.
+ */
+function preserveLRUAndCleanupQueryNodes(pointclouds, preLoadedSet, visibleSet, options = {}) {
+	const clearAll = Boolean(options.clearLoadedNodesOnFinish);
+	const maxRetained = clearAll
+		? 0
+		: (options.maxRetainedQueryNodes !== undefined ? Math.max(0, Number(options.maxRetainedQueryNodes)) : MAX_RETAINED_QUERY_NODES);
+
+	const lru = (typeof Potree !== 'undefined' && Potree.lru)
+		? Potree.lru
+		: (typeof window !== 'undefined' && window.Potree && window.Potree.lru)
+			? window.Potree.lru
+			: null;
+
+	let newlyLoadedCount = 0;
+	let disposedNodesCount = 0;
+
+	for (const pc of pointclouds) {
+		if (!pc || !pc.pcoGeometry || !pc.pcoGeometry.root) continue;
+
+		if (Array.isArray(pc.visibleNodes)) {
+			for (const vn of pc.visibleNodes) {
+				if (!vn) continue;
+				visibleSet.add(vn);
+				if (vn.geometryNode) visibleSet.add(vn.geometryNode);
+			}
+		}
+
+		const stack = [pc.pcoGeometry.root];
+		const visited = new Set();
+		while (stack.length > 0) {
+			const node = stack.pop();
+			if (!node || visited.has(node)) continue;
+			visited.add(node);
+
+			if (node.loaded && node.parent != null && !preLoadedSet.has(node) && !visibleSet.has(node)) {
+				newlyLoadedCount++;
+				if (!QUERY_LOADED_NODE_RING.includes(node)) {
+					QUERY_LOADED_NODE_RING.push(node);
+				}
+			}
+
+			if (node.children) {
+				for (let i = 0; i < 8; i++) {
+					const child = node.children[i];
+					if (child) stack.push(child);
+				}
+			}
+		}
+	}
+
+	// Evict oldest non-visible query nodes beyond the fixed ring capacity
+	while (QUERY_LOADED_NODE_RING.length > maxRetained) {
+		const oldNode = QUERY_LOADED_NODE_RING.shift();
+		if (!oldNode || visibleSet.has(oldNode) || oldNode.parent == null) continue;
+		if (oldNode.loaded) {
+			if (lru && typeof lru.remove === 'function') {
+				lru.remove(oldNode);
+			}
+			if (typeof oldNode.dispose === 'function') {
+				oldNode.dispose();
+			} else if (oldNode.geometry) {
+				oldNode.geometry.dispose();
+				oldNode.geometry = null;
+				oldNode.loaded = false;
+			}
+			disposedNodesCount++;
+		}
+	}
+
+	// Ensure global Potree LRU remains within pointLoadLimit
+	if (lru && typeof lru.freeMemory === 'function') {
+		lru.freeMemory();
+	}
+
+	return { newlyLoadedCount, disposedNodesCount, retainedQueryNodes: QUERY_LOADED_NODE_RING.length };
+}
+
+/**
+ * Explicitly clears all temporary query-loaded octree nodes, hierarchy caches, and trims Potree.lru.
+ * Can be called manually at any time or automatically via `{ clearLoadedNodesOnFinish: true }`.
+ */
+export function clearPointCloudToolCaches(viewerOrPointclouds) {
+	const { pointclouds } = resolvePointClouds(viewerOrPointclouds);
+	const lru = (typeof Potree !== 'undefined' && Potree.lru)
+		? Potree.lru
+		: (typeof window !== 'undefined' && window.Potree && window.Potree.lru)
+			? window.Potree.lru
+			: null;
+
+	const visibleSet = new Set();
+	for (const pc of pointclouds) {
+		if (!pc) continue;
+		if (Array.isArray(pc.visibleNodes)) {
+			for (const vn of pc.visibleNodes) {
+				if (!vn) continue;
+				visibleSet.add(vn);
+				if (vn.geometryNode) visibleSet.add(vn.geometryNode);
+			}
+		}
+		const loader = pc.pcoGeometry && pc.pcoGeometry.loader;
+		if (loader && loader.hierarchyCache && typeof loader.hierarchyCache.clear === 'function') {
+			loader.hierarchyCache.clear();
+		}
+	}
+
+	let disposedNodes = 0;
+	while (QUERY_LOADED_NODE_RING.length > 0) {
+		const node = QUERY_LOADED_NODE_RING.pop();
+		if (!node || visibleSet.has(node) || node.parent == null) continue;
+		if (node.loaded) {
+			if (lru && typeof lru.remove === 'function') {
+				lru.remove(node);
+			}
+			if (typeof node.dispose === 'function') {
+				node.dispose();
+			} else if (node.geometry) {
+				node.geometry.dispose();
+				node.geometry = null;
+				node.loaded = false;
+			}
+			disposedNodes++;
+		}
+	}
+
+	if (lru && typeof lru.freeMemory === 'function') {
+		lru.freeMemory();
+	}
+
+	return { disposedNodes };
+}
 
 /**
  * Normalizes the input target into { viewer, pointclouds }.
@@ -43,15 +312,29 @@ function resolvePointClouds(viewerOrPointclouds) {
  * @param {number} width
  * @returns {Profile}
  */
-export function createXYColumnProfile(x, y, width = 1.0) {
+export function createXYColumnProfile(x, y, width = 1.0, options = {}) {
 	const safeWidth = Math.max(0.05, Number(width) || 1.0);
 	const half = safeWidth / 2;
+	const p0 = new Vector3(x - half, y, 0);
+	const p1 = new Vector3(x + half, y, 0);
+
+	// Use lightweight plain descriptor unless a 3D scene Profile with Meshes is explicitly needed
+	if (options.lightweight) {
+		return {
+			isLightweightProfile: true,
+			name: `XY_Z_Query_(${x.toFixed(2)},${y.toFixed(2)})`,
+			width: safeWidth,
+			points: [p0, p1],
+			positionsOnly: options.positionsOnly !== false,
+		};
+	}
 
 	const profile = new Profile();
 	profile.name = `XY_Z_Query_(${x.toFixed(2)},${y.toFixed(2)})`;
 	profile.setWidth(safeWidth);
-	profile.addMarker(new Vector3(x - half, y, 0));
-	profile.addMarker(new Vector3(x + half, y, 0));
+	profile.addMarker(p0);
+	profile.addMarker(p1);
+	profile.positionsOnly = Boolean(options.positionsOnly);
 
 	return profile;
 }
@@ -123,7 +406,9 @@ function loadProfileIntoFakeOctrees(pointclouds, profile, options = {}) {
 		}, timeoutMs);
 
 		for (const pointcloud of targetPointclouds) {
-			const fakeOctree = new ProfileFakeOctree(pointcloud);
+			const fakeOctree = options.showInProfileWindow
+				? new ProfileFakeOctree(pointcloud)
+				: createLightweightFakeOctree(pointcloud);
 			fakeOctrees.set(pointcloud, fakeOctree);
 
 			const req = new ProfileRequest(pointcloud, profile, maxDepth, {
@@ -200,25 +485,15 @@ function computeZStatsFromFakeOctrees(fakeOctrees, x, y, maxRadius = Infinity, m
 	let idwNumerator = 0;
 	let idwDenominator = 0;
 	let numPoints = 0;
-	const zValues = [];
+	let zOverflow = null;
 
 	const extractPointRecord = (pointsBatch, n, i, wx, wy, wz, distXY, mileageArr, pointcloud) => {
-		const attributes = {};
-		for (const attrName of Object.keys(pointsBatch.data)) {
-			if (attrName === 'position' || attrName === 'mileage') continue;
-			const arr = pointsBatch.data[attrName];
-			const itemSize = arr.length / n;
-			const slice = arr.subarray(itemSize * i, itemSize * i + itemSize);
-			attributes[attrName] = slice.length === 1 ? slice[0] : Array.from(slice);
-		}
 		return {
 			x: wx,
 			y: wy,
 			z: wz,
 			distanceXY: distXY,
 			mileage: mileageArr ? mileageArr[i] : 0,
-			pointcloud,
-			attributes,
 		};
 	};
 
@@ -244,9 +519,16 @@ function computeZStatsFromFakeOctrees(fakeOctrees, x, y, maxRadius = Infinity, m
 					continue;
 				}
 
+				if (numPoints < FIXED_Z_BUFFER_CAPACITY) {
+					SHARED_Z_SCRATCH_BUFFER[numPoints] = wz;
+				} else {
+					if (!zOverflow) {
+						zOverflow = Array.from(SHARED_Z_SCRATCH_BUFFER);
+					}
+					zOverflow.push(wz);
+				}
 				numPoints++;
 				zSum += wz;
-				zValues.push(wz);
 
 				if (wz < zMin) {
 					zMin = wz;
@@ -300,11 +582,22 @@ function computeZStatsFromFakeOctrees(fakeOctrees, x, y, maxRadius = Infinity, m
 		};
 	}
 
-	zValues.sort((a, b) => a - b);
-	const mid = Math.floor(zValues.length / 2);
-	const zMedian = (zValues.length % 2 === 1)
-		? zValues[mid]
-		: (zValues[mid - 1] + zValues[mid]) * 0.5;
+	let zMedian;
+	if (!zOverflow) {
+		const subView = SHARED_Z_SCRATCH_BUFFER.subarray(0, numPoints);
+		subView.sort();
+		const mid = Math.floor(numPoints / 2);
+		zMedian = (numPoints % 2 === 1)
+			? subView[mid]
+			: (subView[mid - 1] + subView[mid]) * 0.5;
+	} else {
+		zOverflow.sort((a, b) => a - b);
+		const mid = Math.floor(zOverflow.length / 2);
+		zMedian = (zOverflow.length % 2 === 1)
+			? zOverflow[mid]
+			: (zOverflow[mid - 1] + zOverflow[mid]) * 0.5;
+		zOverflow.length = 0;
+	}
 
 	const zClosest = closestPoint ? closestPoint.z : null;
 	const zIdw = idwDenominator > 0 ? idwNumerator / idwDenominator : zClosest;
@@ -388,30 +681,75 @@ export async function extractZAtXY(viewerOrPointclouds, x, y, options = {}) {
 		: Math.max(0.05, Number(options.width) || 1.0);
 
 	let currentWidth = initialWidth;
-	let profile = options.profile || createXYColumnProfile(numX, numY, currentWidth);
-
-	let { fakeOctrees, highestLevelServed } = await loadProfileIntoFakeOctrees(
-		pointclouds,
-		profile,
-		options
-	);
-
+	const useLightweightProfile = !options.showInProfileWindow && !options.profile;
+	let profile = options.profile || createXYColumnProfile(numX, numY, currentWidth, {
+		lightweight: useLightweightProfile,
+		positionsOnly: !options.showInProfileWindow,
+	});
 	const mode = options.mode || 'min';
-	let stats = computeZStatsFromFakeOctrees(fakeOctrees, numX, numY, Infinity, mode);
+	const maxDepth = options.maxDepth !== undefined ? Number(options.maxDepth) : Number.MAX_VALUE;
+	const preferLoadedNodes = options.preferLoadedNodes !== false && !options.forceFullDepth && !options.showInProfileWindow;
+	const onlyLoadedNodes = Boolean(options.onlyLoadedNodes);
+	const minPointsFromLoaded = Math.max(1, Number(options.minPointsFromLoaded) || 1);
 
-	// If no points fell inside the initial narrow column and autoExpand is enabled, retry with wider column
-	if (stats.numPoints === 0 && options.autoExpand !== false && !options.profile) {
-		const baseSpacing = pointclouds.reduce((maxS, pc) => {
-			const s = (pc.pcoGeometry && pc.pcoGeometry.spacing) ? pc.pcoGeometry.spacing : 1.0;
-			return Math.max(maxS, s);
-		}, 1.0);
-		currentWidth = Math.max(initialWidth * 4, baseSpacing * 2);
-		profile = createXYColumnProfile(numX, numY, currentWidth);
+	let fakeOctrees = null;
+	let highestLevelServed = 0;
+	let stats = null;
 
-		const retryResult = await loadProfileIntoFakeOctrees(pointclouds, profile, options);
-		fakeOctrees = retryResult.fakeOctrees;
-		highestLevelServed = Math.max(highestLevelServed, retryResult.highestLevelServed);
+	// Fast zero-network RAM pass if nodes covering (numX, numY) are already loaded in memory
+	if (preferLoadedNodes || onlyLoadedNodes) {
+		const singlePt = [{ index: 0, x: numX, y: numY }];
+		const ramPass = extractFromLoadedOctreeNodes(pointclouds, singlePt, currentWidth, maxDepth);
+		fakeOctrees = ramPass.perPointFakeOctrees[0];
+		highestLevelServed = ramPass.highestLevelServed;
 		stats = computeZStatsFromFakeOctrees(fakeOctrees, numX, numY, Infinity, mode);
+
+		if (stats.numPoints < minPointsFromLoaded && options.autoExpand !== false && ramPass.ramNodesReused > 0) {
+			const localExpandedWidth = Math.min(initialWidth * 2.5, Math.max(initialWidth * 2, 2.5));
+			const ramRetry = extractFromLoadedOctreeNodes(pointclouds, singlePt, localExpandedWidth, maxDepth);
+			const retryStats = computeZStatsFromFakeOctrees(ramRetry.perPointFakeOctrees[0], numX, numY, Infinity, mode);
+			if (retryStats.numPoints > 0) {
+				disposeFakeOctreeMap(fakeOctrees);
+				currentWidth = localExpandedWidth;
+				fakeOctrees = ramRetry.perPointFakeOctrees[0];
+				highestLevelServed = Math.max(highestLevelServed, ramRetry.highestLevelServed);
+				stats = retryStats;
+			} else {
+				disposeFakeOctreeMap(ramRetry.perPointFakeOctrees[0]);
+			}
+		}
+	}
+
+	if (!onlyLoadedNodes && (!stats || stats.numPoints < minPointsFromLoaded)) {
+		const { preLoaded, visibleSet } = snapshotLoadedOctreeNodes(pointclouds);
+		if (fakeOctrees) disposeFakeOctreeMap(fakeOctrees);
+
+		const netLoad = await loadProfileIntoFakeOctrees(
+			pointclouds,
+			profile,
+			options
+		);
+		fakeOctrees = netLoad.fakeOctrees;
+		highestLevelServed = Math.max(highestLevelServed, netLoad.highestLevelServed);
+		stats = computeZStatsFromFakeOctrees(fakeOctrees, numX, numY, Infinity, mode);
+
+		// If no points fell inside the initial narrow column and autoExpand is enabled, retry with modest local expansion
+		if (stats.numPoints === 0 && options.autoExpand !== false && !options.profile) {
+			disposeFakeOctreeMap(fakeOctrees);
+			if (!useLightweightProfile) disposeProfileResources(profile);
+			currentWidth = Math.min(Math.max(initialWidth * 2.5, 2.5), Math.max(initialWidth * 4, 4.0));
+			profile = createXYColumnProfile(numX, numY, currentWidth, {
+				lightweight: useLightweightProfile,
+				positionsOnly: !options.showInProfileWindow,
+			});
+
+			const retryResult = await loadProfileIntoFakeOctrees(pointclouds, profile, options);
+			fakeOctrees = retryResult.fakeOctrees;
+			highestLevelServed = Math.max(highestLevelServed, retryResult.highestLevelServed);
+			stats = computeZStatsFromFakeOctrees(fakeOctrees, numX, numY, Infinity, mode);
+		}
+
+		preserveLRUAndCleanupQueryNodes(pointclouds, preLoaded, visibleSet, options);
 	}
 
 	if (options.showInProfileWindow && viewer) {
@@ -425,14 +763,20 @@ export async function extractZAtXY(viewerOrPointclouds, x, y, options = {}) {
 			viewer.profileWindow.show();
 			viewer.profileWindowController.setProfile(profile);
 		}
+	} else if (!options.keepFakeOctrees) {
+		// Automatically release temporary point buffers so browser memory stays flat
+		disposeFakeOctreeMap(fakeOctrees);
+		if (!useLightweightProfile && !options.profile) {
+			disposeProfileResources(profile);
+		}
 	}
 
 	return {
 		...stats,
 		width: currentWidth,
 		highestLevelServed,
-		profile,
-		fakeOctrees,
+		profile: options.showInProfileWindow ? profile : null,
+		fakeOctrees: (options.keepFakeOctrees || options.showInProfileWindow) ? fakeOctrees : null,
 	};
 }
 
@@ -498,14 +842,10 @@ export function normalizeXYPointsCollection(xyPoints) {
  * @param {number} [width=1.0]
  * @returns {Profile}
  */
-export function createMultiXYColumnProfile(xyPoints, width = 1.0) {
+export function createMultiXYColumnProfile(xyPoints, width = 1.0, options = {}) {
 	const normalized = normalizeXYPointsCollection(xyPoints);
 	const safeWidth = Math.max(0.05, Number(width) || 1.0);
 	const half = safeWidth / 2;
-
-	const profile = new Profile();
-	profile.name = `Multi_XY_Z_Query_(${normalized.length}_pts)`;
-	profile.setWidth(safeWidth);
 
 	const customSegments = [];
 	const customXYBox = new Box2();
@@ -528,16 +868,38 @@ export function createMultiXYColumnProfile(xyPoints, width = 1.0) {
 		customXYBox.expandByPoint({ x: pt.x + half, y: pt.y + half });
 	}
 
+	const points = [];
+	if (customSegments.length === 1) {
+		points.push(customSegments[0].start.clone(), customSegments[0].end.clone());
+	} else if (customSegments.length > 1) {
+		points.push(
+			new Vector3(customXYBox.min.x, customXYBox.min.y, 0),
+			new Vector3(customXYBox.max.x, customXYBox.max.y, 0)
+		);
+	}
+
+	// By default use a zero-WebGL lightweight descriptor so batch queries don't allocate Three.js Meshes/Materials
+	if (options.lightweight !== false) {
+		return {
+			isLightweightProfile: true,
+			name: `Multi_XY_Z_Query_(${normalized.length}_pts)`,
+			width: safeWidth,
+			points,
+			customSegments,
+			customXYBox,
+			positionsOnly: options.positionsOnly !== false,
+		};
+	}
+
+	const profile = new Profile();
+	profile.name = `Multi_XY_Z_Query_(${normalized.length}_pts)`;
+	profile.setWidth(safeWidth);
 	profile.customSegments = customSegments;
 	profile.customXYBox = customXYBox;
+	profile.positionsOnly = Boolean(options.positionsOnly);
 
-	// Populate profile.points with bounding/endpoint markers for compatibility
-	if (customSegments.length === 1) {
-		profile.addMarker(customSegments[0].start.clone());
-		profile.addMarker(customSegments[0].end.clone());
-	} else if (customSegments.length > 1) {
-		profile.addMarker(new Vector3(customXYBox.min.x, customXYBox.min.y, 0));
-		profile.addMarker(new Vector3(customXYBox.max.x, customXYBox.max.y, 0));
+	for (const pt of points) {
+		profile.addMarker(pt);
 	}
 
 	return profile;
@@ -629,22 +991,15 @@ function loadMultiXYProfileIntoFakeOctrees(pointclouds, profile, numQueries, opt
 		}, timeoutMs);
 
 		for (const pointcloud of targetPointclouds) {
-			const sharedFakeOctree = new ProfileFakeOctree(pointcloud);
-			sharedFakeOctrees.set(pointcloud, sharedFakeOctree);
+			const sharedFakeOctree = options.keepFakeOctrees
+				? createLightweightFakeOctree(pointcloud)
+				: null;
+			if (sharedFakeOctree) {
+				sharedFakeOctrees.set(pointcloud, sharedFakeOctree);
+			}
 
 			for (let k = 0; k < numQueries; k++) {
-				// Lightweight per-point accumulator compatible with ProfileFakeOctree.points
-				// (avoids allocating N separate 100k-point WebGL BufferGeometries & PointCloudMaterials)
-				perPointFakeOctrees[k].set(pointcloud, {
-					trueOctree: pointcloud,
-					pcoGeometry: pointcloud.pcoGeometry,
-					points: [],
-					addPoints(data) {
-						if (data && data.numPoints > 0) {
-							this.points.push(data);
-						}
-					},
-				});
+				perPointFakeOctrees[k].set(pointcloud, createLightweightFakeOctree(pointcloud));
 			}
 
 			const req = new ProfileRequest(pointcloud, profile, maxDepth, {
@@ -653,7 +1008,9 @@ function loadMultiXYProfileIntoFakeOctrees(pointclouds, profile, numQueries, opt
 					for (let sIdx = 0; sIdx < segments.length; sIdx++) {
 						const segment = segments[sIdx];
 						if (segment.points && segment.points.numPoints > 0) {
-							sharedFakeOctree.addPoints(segment.points);
+							if (sharedFakeOctree) {
+								sharedFakeOctree.addPoints(segment.points);
+							}
 							const qIdx = segment.queryIndex !== undefined ? segment.queryIndex : sIdx;
 							const ptMap = perPointFakeOctrees[qIdx];
 							if (ptMap) {
@@ -771,43 +1128,58 @@ function buildZHistogramFromBaseResult(baseResult, numX, numY, binSize = 0.25) {
 		};
 	}
 
-	const zList = [];
-	for (const [pointcloud, fakeOctree] of fakeOctrees.entries()) {
-		const pcOffsetZ = pointcloud.position.z;
-		for (const pointsBatch of fakeOctree.points) {
-			const n = pointsBatch.numPoints;
-			const posArr = pointsBatch.data.position;
-			if (!posArr) continue;
-			for (let i = 0; i < n; i++) {
-				zList.push(posArr[3 * i + 2] + pcOffsetZ);
+	// Reuse the fixed-capacity scratch buffer for Z histogram scanning to avoid heap churn
+	let zCount = 0;
+	let zOverflow = null;
+	if (fakeOctrees && typeof fakeOctrees.entries === 'function') {
+		for (const [pointcloud, fakeOctree] of fakeOctrees.entries()) {
+			const pcOffsetZ = pointcloud.position.z;
+			for (const pointsBatch of fakeOctree.points) {
+				const n = pointsBatch.numPoints;
+				const posArr = pointsBatch.data.position;
+				if (!posArr) continue;
+				for (let i = 0; i < n; i++) {
+					const wz = posArr[3 * i + 2] + pcOffsetZ;
+					if (zCount < FIXED_Z_BUFFER_CAPACITY) {
+						SHARED_Z_SCRATCH_BUFFER[zCount] = wz;
+					} else {
+						if (!zOverflow) {
+							zOverflow = Array.from(SHARED_Z_SCRATCH_BUFFER);
+						}
+						zOverflow.push(wz);
+					}
+					zCount++;
+				}
 			}
 		}
 	}
 
-	// Scan top-to-bottom first for min/max & variance
-	zList.sort((a, b) => b - a);
-	const zMax = zList[0];
-	const zMin = zList[zList.length - 1];
+	const zView = zOverflow ? zOverflow : SHARED_Z_SCRATCH_BUFFER.subarray(0, zCount);
+	const zMin = baseResult.zMin;
+	const zMax = baseResult.zMax;
 	const zSpan = Math.max(0, zMax - zMin);
 	const zMean = baseResult.zMean;
 
 	let varianceSum = 0;
-	for (let i = 0; i < zList.length; i++) {
-		const diff = zList[i] - zMean;
+	for (let i = 0; i < zCount; i++) {
+		const diff = zView[i] - zMean;
 		varianceSum += diff * diff;
 	}
-	const zStdDev = Math.sqrt(varianceSum / zList.length);
+	const zStdDev = zCount > 0 ? Math.sqrt(varianceSum / zCount) : 0;
 
 	// Scan upwards from zMin to zMax in safeBinSize steps
 	const numBins = Math.max(1, Math.ceil(zSpan / safeBinSize) || 1);
 	const counts = new Uint32Array(numBins);
 
-	for (let i = zList.length - 1; i >= 0; i--) {
-		const wz = zList[i];
+	for (let i = 0; i < zCount; i++) {
+		const wz = zView[i];
 		let binIdx = Math.floor((wz - zMin) / safeBinSize);
 		if (binIdx < 0) binIdx = 0;
 		if (binIdx >= numBins) binIdx = numBins - 1;
 		counts[binIdx]++;
+	}
+	if (zOverflow) {
+		zOverflow.length = 0;
 	}
 
 	const bins = [];
@@ -893,11 +1265,219 @@ function buildZHistogramFromBaseResult(baseResult, numX, numY, binSize = 0.25) {
 }
 
 /**
+ * Captures a snapshot of aggregated NodeLoader HTTP Range Request telemetry across the given pointclouds.
+ */
+function getLoaderStatsSnapshot(pointclouds) {
+	let httpRangeRequests = 0;
+	let hierarchyRangeRequests = 0;
+	let nodesDecodedFromNetwork = 0;
+	let nodesCoalescedSaved = 0;
+	let duplicateLoadsSkipped = 0;
+
+	for (const pc of pointclouds) {
+		const stats = pc && pc.pcoGeometry && pc.pcoGeometry.loader && pc.pcoGeometry.loader.stats;
+		if (stats) {
+			httpRangeRequests += stats.httpRangeRequests || 0;
+			hierarchyRangeRequests += stats.hierarchyRangeRequests || 0;
+			nodesDecodedFromNetwork += stats.nodesDecodedFromNetwork || 0;
+			nodesCoalescedSaved += stats.nodesCoalescedSaved || 0;
+			duplicateLoadsSkipped += stats.duplicateLoadsSkipped || 0;
+		}
+	}
+
+	return {
+		httpRangeRequests,
+		hierarchyRangeRequests,
+		nodesDecodedFromNetwork,
+		nodesCoalescedSaved,
+		duplicateLoadsSkipped,
+	};
+}
+
+/**
+ * Synchronous, zero-network-request pass that traverses ONLY already-loaded octree nodes in RAM
+ * (`node.loaded === true` and `node.geometry`) and extracts points falling into each query column.
+ *
+ * When a point cloud region is already visible on screen (or cached in RAM from an earlier query),
+ * this satisfies batch and circle queries in 1–5 ms with 0 HTTP Range requests.
+ */
+function extractFromLoadedOctreeNodes(pointclouds, normalizedPoints, width, maxDepth = Number.MAX_VALUE) {
+	const numQueries = normalizedPoints.length;
+	const safeWidth = Math.max(0.05, Number(width) || 1.0);
+	const halfW = safeWidth * 0.5;
+
+	const sharedFakeOctrees = new Map();
+	const perPointFakeOctrees = Array.from({ length: numQueries }, () => new Map());
+
+	const queryBoxes = new Array(numQueries);
+	let unionMinX = Infinity;
+	let unionMaxX = -Infinity;
+	let unionMinY = Infinity;
+	let unionMaxY = -Infinity;
+
+	for (let k = 0; k < numQueries; k++) {
+		const pt = normalizedPoints[k];
+		const minX = pt.x - halfW;
+		const maxX = pt.x + halfW;
+		const minY = pt.y - halfW;
+		const maxY = pt.y + halfW;
+		queryBoxes[k] = { index: k, x: pt.x, y: pt.y, minX, maxX, minY, maxY };
+		if (minX < unionMinX) unionMinX = minX;
+		if (maxX > unionMaxX) unionMaxX = maxX;
+		if (minY < unionMinY) unionMinY = minY;
+		if (maxY > unionMaxY) unionMaxY = maxY;
+	}
+
+	let ramNodesReused = 0;
+	let highestLevelServed = 0;
+	const pos = new Vector3();
+
+	for (const pointcloud of pointclouds) {
+		if (!pointcloud || !pointcloud.pcoGeometry || !pointcloud.pcoGeometry.root) continue;
+		pointcloud.updateMatrixWorld(true);
+
+		for (let k = 0; k < numQueries; k++) {
+			perPointFakeOctrees[k].set(pointcloud, createLightweightFakeOctree(pointcloud));
+		}
+
+		const visitedNodes = new Set();
+		const stack = [pointcloud.pcoGeometry.root];
+		const pcPos = pointcloud.position;
+
+		while (stack.length > 0) {
+			const node = stack.pop();
+			if (!node || visitedNodes.has(node)) continue;
+			visitedNodes.add(node);
+
+			const level = typeof node.getLevel === 'function' ? node.getLevel() : (node.level || 0);
+			if (level > maxDepth) continue;
+
+			const bbWorld = node.boundingBox.clone().applyMatrix4(pointcloud.matrixWorld);
+			if (
+				bbWorld.max.x < unionMinX ||
+				bbWorld.min.x > unionMaxX ||
+				bbWorld.max.y < unionMinY ||
+				bbWorld.min.y > unionMaxY
+			) {
+				continue;
+			}
+
+			// Find which query columns overlap this octree node's XY bounds
+			const matchingQueries = [];
+			let nodeUnionMinX = Infinity;
+			let nodeUnionMaxX = -Infinity;
+			let nodeUnionMinY = Infinity;
+			let nodeUnionMaxY = -Infinity;
+
+			for (let k = 0; k < numQueries; k++) {
+				const qb = queryBoxes[k];
+				if (
+					bbWorld.max.x >= qb.minX &&
+					bbWorld.min.x <= qb.maxX &&
+					bbWorld.max.y >= qb.minY &&
+					bbWorld.min.y <= qb.maxY
+				) {
+					matchingQueries.push({
+						qb,
+						positions: [],
+					});
+					if (qb.minX < nodeUnionMinX) nodeUnionMinX = qb.minX;
+					if (qb.maxX > nodeUnionMaxX) nodeUnionMaxX = qb.maxX;
+					if (qb.minY < nodeUnionMinY) nodeUnionMinY = qb.minY;
+					if (qb.maxY > nodeUnionMaxY) nodeUnionMaxY = qb.maxY;
+				}
+			}
+
+			if (matchingQueries.length === 0) {
+				continue;
+			}
+
+			// Push intersecting children
+			if (level < maxDepth && node.children) {
+				for (let i = 0; i < 8; i++) {
+					const child = node.children[i];
+					if (child && !visitedNodes.has(child)) {
+						stack.push(child);
+					}
+				}
+			}
+
+			// Only scan points if this node is ALREADY loaded in RAM (0 network requests)
+			if (!node.loaded || !node.geometry || !node.geometry.attributes || !node.geometry.attributes.position) {
+				continue;
+			}
+
+			ramNodesReused++;
+			if (level > highestLevelServed) highestLevelServed = level;
+			// Do NOT call lru.touch(node) here so the viewer's original LRU ordering is preserved untouched
+
+			const numPoints = node.numPoints;
+			if (!numPoints) continue;
+
+			const nodeMatrix = new Matrix4().makeTranslation(...node.boundingBox.min.toArray());
+			const matrix = new Matrix4().multiplyMatrices(pointcloud.matrixWorld, nodeMatrix);
+			const view = node.geometry.attributes.position.array;
+
+			for (let i = 0; i < numPoints; i++) {
+				pos.set(view[i * 3 + 0], view[i * 3 + 1], view[i * 3 + 2]);
+				pos.applyMatrix4(matrix);
+
+				const wx = pos.x;
+				const wy = pos.y;
+				const wz = pos.z;
+
+				if (wx < nodeUnionMinX || wx > nodeUnionMaxX || wy < nodeUnionMinY || wy > nodeUnionMaxY) {
+					continue;
+				}
+
+				const lx = wx - pcPos.x;
+				const ly = wy - pcPos.y;
+				const lz = wz - pcPos.z;
+
+				for (let m = 0; m < matchingQueries.length; m++) {
+					const mq = matchingQueries[m];
+					const qb = mq.qb;
+					if (wx >= qb.minX && wx <= qb.maxX && wy >= qb.minY && wy <= qb.maxY) {
+						mq.positions.push(lx, ly, lz);
+					}
+				}
+			}
+
+			for (let m = 0; m < matchingQueries.length; m++) {
+				const mq = matchingQueries[m];
+				const count = mq.positions.length / 3;
+				if (count === 0) continue;
+
+				const pts = new Points();
+				pts.numPoints = count;
+				pts.data.position = new Float32Array(mq.positions);
+				mq.positions.length = 0;
+
+				const qIdx = mq.qb.index;
+				perPointFakeOctrees[qIdx].get(pointcloud).addPoints(pts);
+			}
+		}
+	}
+
+	return {
+		sharedFakeOctrees,
+		perPointFakeOctrees,
+		highestLevelServed,
+		ramNodesReused,
+	};
+}
+
+/**
  * Extracts Z positions and full vertical column statistics for a collection of (x, y) coordinates
  * in a SINGLE shared octree traversal pass per pointcloud.
  *
  * Nearby (x, y) points reuse the same loaded octree nodes without redundant octree traversal
  * or duplicate node requests.
+ *
+ * By default (`options.preferLoadedNodes !== false`), this first performs a synchronous zero-network
+ * pass over all already-loaded octree nodes in RAM (`node.loaded === true`), and only issues
+ * coalesced HTTP Range requests for query points that have 0 points in RAM (or when
+ * `options.forceFullDepth === true`).
  *
  * @param {object|Array} viewerOrPointclouds - Viewer, PScene, PointCloudOctree, or PointCloudOctree[]
  * @param {Array<[number, number]|{x: number, y: number}>|object} xyPoints - Collection of XY coordinates
@@ -905,6 +1485,10 @@ function buildZHistogramFromBaseResult(baseResult, numX, numY, binSize = 0.25) {
  * @param {number} [options.width=1.0] - Search column width (meters) around each (x, y)
  * @param {number} [options.radius] - Optional horizontal search radius (sets width = 2 * radius)
  * @param {string} [options.mode='min'] - Primary Z selector ('min'|'max'|'avg'|'median'|'idw'|'closest')
+ * @param {boolean} [options.preferLoadedNodes=true] - Satisfy queries from already-loaded RAM octree nodes first to avoid unnecessary HTTP Range requests
+ * @param {boolean} [options.onlyLoadedNodes=false] - Never make network requests; only use nodes already in RAM
+ * @param {boolean} [options.forceFullDepth=false] - Force downloading all unloaded octree levels down to maxDepth via coalesced Range requests
+ * @param {number} [options.minPointsFromLoaded=1] - Minimum points in RAM required before skipping network requests for a query point
  * @param {boolean} [options.includeHistogram=false] - Also compute the upward Z histogram (default 0.25m bins) for each point
  * @param {number} [options.binSize=0.25] - Vertical histogram bin size in meters when includeHistogram=true
  * @param {number} [options.maxDepth=Number.MAX_VALUE] - Maximum octree depth to load (defaults to all levels)
@@ -930,70 +1514,144 @@ export async function extractZBatchAtXY(viewerOrPointclouds, xyPoints, options =
 	const mode = options.mode || 'min';
 	const includeHistogram = Boolean(options.includeHistogram);
 	const binSize = Math.max(0.01, Number(options.binSize) || 0.25);
+	const maxDepth = options.maxDepth !== undefined ? Number(options.maxDepth) : Number.MAX_VALUE;
+	const preferLoadedNodes = options.preferLoadedNodes !== false && !options.forceFullDepth;
+	const onlyLoadedNodes = Boolean(options.onlyLoadedNodes);
+	const minPointsFromLoaded = Math.max(1, Number(options.minPointsFromLoaded) || 1);
 
-	// Pass 1: Single shared ProfileRequest across all XY points at initialWidth
-	const multiProfile = createMultiXYColumnProfile(normalizedPoints, initialWidth);
-	let {
-		sharedFakeOctrees,
-		perPointFakeOctrees,
-		highestLevelServed,
-		uniqueNodesQueued,
-	} = await loadMultiXYProfileIntoFakeOctrees(
-		pointclouds,
-		multiProfile,
-		normalizedPoints.length,
-		options
-	);
+	const netBefore = getLoaderStatsSnapshot(pointclouds);
 
 	const perPointWidths = new Array(normalizedPoints.length).fill(initialWidth);
 	const statsList = new Array(normalizedPoints.length);
-	const emptyIndices = [];
+	let sharedFakeOctrees = new Map();
+	let perPointFakeOctrees = Array.from({ length: normalizedPoints.length }, () => new Map());
+	let highestLevelServed = 0;
+	let uniqueNodesQueued = 0;
+	let ramNodesReused = 0;
 
-	for (let k = 0; k < normalizedPoints.length; k++) {
-		const pt = normalizedPoints[k];
-		const stats = computeZStatsFromFakeOctrees(perPointFakeOctrees[k], pt.x, pt.y, Infinity, mode);
-		statsList[k] = stats;
-		if (stats.numPoints === 0) {
-			emptyIndices.push(k);
+	// Step 1: Fast zero-network RAM pass across already-loaded octree nodes
+	let indicesNeedingNetwork = [];
+	if (preferLoadedNodes || onlyLoadedNodes) {
+		const ramPass = extractFromLoadedOctreeNodes(pointclouds, normalizedPoints, initialWidth, maxDepth);
+		sharedFakeOctrees = ramPass.sharedFakeOctrees;
+		perPointFakeOctrees = ramPass.perPointFakeOctrees;
+		highestLevelServed = ramPass.highestLevelServed;
+		ramNodesReused = ramPass.ramNodesReused;
+		uniqueNodesQueued = ramPass.ramNodesReused;
+
+		const emptyInRam = [];
+		for (let k = 0; k < normalizedPoints.length; k++) {
+			const pt = normalizedPoints[k];
+			const stats = computeZStatsFromFakeOctrees(perPointFakeOctrees[k], pt.x, pt.y, Infinity, mode);
+			statsList[k] = stats;
+			if (stats.numPoints < minPointsFromLoaded) {
+				emptyInRam.push(k);
+			}
 		}
+
+		// If some points had 0 hits at initialWidth in RAM and autoExpand is enabled,
+		// try a modest local width expansion in RAM FIRST before making any network requests!
+		if (emptyInRam.length > 0 && options.autoExpand !== false && ramNodesReused > 0) {
+			const localExpandedWidth = Math.min(initialWidth * 2.5, Math.max(initialWidth * 2, 2.5));
+			const retryRamPoints = emptyInRam.map(k => normalizedPoints[k]);
+			const ramRetryPass = extractFromLoadedOctreeNodes(pointclouds, retryRamPoints, localExpandedWidth, maxDepth);
+			highestLevelServed = Math.max(highestLevelServed, ramRetryPass.highestLevelServed);
+
+			for (let r = 0; r < emptyInRam.length; r++) {
+				const origIdx = emptyInRam[r];
+				const pt = normalizedPoints[origIdx];
+				const retryStats = computeZStatsFromFakeOctrees(ramRetryPass.perPointFakeOctrees[r], pt.x, pt.y, Infinity, mode);
+				if (retryStats.numPoints > 0) {
+					disposeFakeOctreeMap(perPointFakeOctrees[origIdx]);
+					perPointFakeOctrees[origIdx] = ramRetryPass.perPointFakeOctrees[r];
+					perPointWidths[origIdx] = localExpandedWidth;
+					statsList[origIdx] = retryStats;
+				} else {
+					disposeFakeOctreeMap(ramRetryPass.perPointFakeOctrees[r]);
+					indicesNeedingNetwork.push(origIdx);
+				}
+			}
+		} else {
+			indicesNeedingNetwork = emptyInRam;
+		}
+	} else {
+		indicesNeedingNetwork = normalizedPoints.map((_, k) => k);
 	}
 
-	// Selective Pass 2: If autoExpand is enabled and a subset of XY points found 0 points,
-	// retry ONLY those empty XY points in a single shared pass with expanded width
-	if (emptyIndices.length > 0 && options.autoExpand !== false) {
-		const baseSpacing = pointclouds.reduce((maxS, pc) => {
-			const s = (pc.pcoGeometry && pc.pcoGeometry.spacing) ? pc.pcoGeometry.spacing : 1.0;
-			return Math.max(maxS, s);
-		}, 1.0);
-		const expandedWidth = Math.max(initialWidth * 4, baseSpacing * 2);
-		const retryPoints = emptyIndices.map(k => normalizedPoints[k]);
-		const retryProfile = createMultiXYColumnProfile(retryPoints, expandedWidth);
+	// Step 2: Only issue network ProfileRequest (with coalesced HTTP Range requests) for query points not yet satisfied from RAM
+	let lruCleanupStats = { newlyLoadedCount: 0, disposedNodesCount: 0, retainedQueryNodes: QUERY_LOADED_NODE_RING.length };
+	if (!onlyLoadedNodes && indicesNeedingNetwork.length > 0) {
+		const { preLoaded, visibleSet } = snapshotLoadedOctreeNodes(pointclouds);
+		const netQueryPoints = indicesNeedingNetwork.map(k => normalizedPoints[k]);
+		const netProfile = createMultiXYColumnProfile(netQueryPoints, initialWidth, { lightweight: true, positionsOnly: true });
 
-		const retryLoad = await loadMultiXYProfileIntoFakeOctrees(
+		const netLoad = await loadMultiXYProfileIntoFakeOctrees(
 			pointclouds,
-			retryProfile,
-			retryPoints.length,
+			netProfile,
+			netQueryPoints.length,
 			options
 		);
 
-		highestLevelServed = Math.max(highestLevelServed, retryLoad.highestLevelServed);
-		uniqueNodesQueued += retryLoad.uniqueNodesQueued;
+		highestLevelServed = Math.max(highestLevelServed, netLoad.highestLevelServed);
+		uniqueNodesQueued = Math.max(uniqueNodesQueued, netLoad.uniqueNodesQueued);
 
-		for (let r = 0; r < emptyIndices.length; r++) {
-			const originalIdx = emptyIndices[r];
-			const pt = normalizedPoints[originalIdx];
-			perPointFakeOctrees[originalIdx] = retryLoad.perPointFakeOctrees[r];
-			perPointWidths[originalIdx] = expandedWidth;
-			statsList[originalIdx] = computeZStatsFromFakeOctrees(
-				perPointFakeOctrees[originalIdx],
-				pt.x,
-				pt.y,
-				Infinity,
-				mode
-			);
+		const stillEmptyIndices = [];
+		for (let r = 0; r < indicesNeedingNetwork.length; r++) {
+			const origIdx = indicesNeedingNetwork[r];
+			const pt = normalizedPoints[origIdx];
+			disposeFakeOctreeMap(perPointFakeOctrees[origIdx]);
+			perPointFakeOctrees[origIdx] = netLoad.perPointFakeOctrees[r];
+			const stats = computeZStatsFromFakeOctrees(perPointFakeOctrees[origIdx], pt.x, pt.y, Infinity, mode);
+			statsList[origIdx] = stats;
+			if (stats.numPoints === 0) {
+				stillEmptyIndices.push(origIdx);
+			}
 		}
+
+		// Step 3: Selective Pass 2 (modest local expansion, capped to avoid downloading huge surrounding areas)
+		if (stillEmptyIndices.length > 0 && options.autoExpand !== false) {
+			const expandedWidth = Math.min(Math.max(initialWidth * 2.5, 2.5), Math.max(initialWidth * 4, 4.0));
+			const retryPoints = stillEmptyIndices.map(k => normalizedPoints[k]);
+			const retryProfile = createMultiXYColumnProfile(retryPoints, expandedWidth, { lightweight: true, positionsOnly: true });
+
+			const retryLoad = await loadMultiXYProfileIntoFakeOctrees(
+				pointclouds,
+				retryProfile,
+				retryPoints.length,
+				options
+			);
+
+			highestLevelServed = Math.max(highestLevelServed, retryLoad.highestLevelServed);
+			uniqueNodesQueued += retryLoad.uniqueNodesQueued;
+
+			for (let r = 0; r < stillEmptyIndices.length; r++) {
+				const originalIdx = stillEmptyIndices[r];
+				const pt = normalizedPoints[originalIdx];
+				disposeFakeOctreeMap(perPointFakeOctrees[originalIdx]);
+				perPointFakeOctrees[originalIdx] = retryLoad.perPointFakeOctrees[r];
+				perPointWidths[originalIdx] = expandedWidth;
+				statsList[originalIdx] = computeZStatsFromFakeOctrees(
+					perPointFakeOctrees[originalIdx],
+					pt.x,
+					pt.y,
+					Infinity,
+					mode
+				);
+			}
+		}
+
+		// Preserve viewer LRU & evict non-visible query nodes beyond the fixed ring budget
+		lruCleanupStats = preserveLRUAndCleanupQueryNodes(pointclouds, preLoaded, visibleSet, options);
 	}
 
+	const netAfter = getLoaderStatsSnapshot(pointclouds);
+	const httpRangeRequests = (netAfter.httpRangeRequests - netBefore.httpRangeRequests)
+		+ (netAfter.hierarchyRangeRequests - netBefore.hierarchyRangeRequests);
+	const nodesDecodedFromNetwork = netAfter.nodesDecodedFromNetwork - netBefore.nodesDecodedFromNetwork;
+	const nodesCoalescedSaved = netAfter.nodesCoalescedSaved - netBefore.nodesCoalescedSaved;
+	const duplicateLoadsSkipped = netAfter.duplicateLoadsSkipped - netBefore.duplicateLoadsSkipped;
+
+	const keepFakeOctrees = Boolean(options.keepFakeOctrees);
 	let totalPointsExtracted = 0;
 	const results = new Array(normalizedPoints.length);
 
@@ -1010,7 +1668,7 @@ export async function extractZBatchAtXY(viewerOrPointclouds, xyPoints, options =
 			width: ptWidth,
 			highestLevelServed,
 			fakeOctrees: ptFakeOctrees,
-			sharedFakeOctrees,
+			sharedFakeOctrees: keepFakeOctrees ? sharedFakeOctrees : null,
 		};
 
 		if (includeHistogram) {
@@ -1020,7 +1678,17 @@ export async function extractZBatchAtXY(viewerOrPointclouds, xyPoints, options =
 			itemResult.json = histPayload.json;
 		}
 
+		// Clear temporary point buffers immediately after statistics & histogram are computed
+		if (!keepFakeOctrees) {
+			disposeFakeOctreeMap(ptFakeOctrees);
+			itemResult.fakeOctrees = null;
+		}
+
 		results[k] = itemResult;
+	}
+
+	if (!keepFakeOctrees) {
+		disposeFakeOctreeMap(sharedFakeOctrees);
 	}
 
 	const t1 = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
@@ -1032,6 +1700,13 @@ export async function extractZBatchAtXY(viewerOrPointclouds, xyPoints, options =
 		totalPointsExtracted,
 		highestLevelServed,
 		uniqueNodesQueued,
+		ramNodesReused,
+		httpRangeRequests,
+		nodesDecodedFromNetwork,
+		nodesCoalescedSaved,
+		duplicateLoadsSkipped,
+		disposedQueryNodes: lruCleanupStats.disposedNodesCount,
+		retainedQueryNodes: lruCleanupStats.retainedQueryNodes,
 		elapsedMs,
 	};
 
@@ -1053,8 +1728,7 @@ export async function extractZBatchAtXY(viewerOrPointclouds, xyPoints, options =
 	// Attach non-enumerable / convenience metadata to the returned Array so both array iteration and batch telemetry work
 	Object.defineProperties(results, {
 		summary: { value: summary, enumerable: false, configurable: true },
-		sharedFakeOctrees: { value: sharedFakeOctrees, enumerable: false, configurable: true },
-		profile: { value: multiProfile, enumerable: false, configurable: true },
+		sharedFakeOctrees: { value: keepFakeOctrees ? sharedFakeOctrees : null, enumerable: false, configurable: true },
 		highestLevelServed: { value: highestLevelServed, enumerable: false, configurable: true },
 		uniqueNodesQueued: { value: uniqueNodesQueued, enumerable: false, configurable: true },
 		elapsedMs: { value: elapsedMs, enumerable: false, configurable: true },
@@ -1308,6 +1982,14 @@ export async function extractZCircleAtXY(viewerOrPointclouds, centerPointOrMeasu
  */
 export async function extractZHistogramAtXY(viewerOrPointclouds, x, y, options = {}) {
 	const binSize = Math.max(0.01, Number(options.binSize) || 0.25);
-	const baseResult = await extractZAtXY(viewerOrPointclouds, x, y, options);
-	return buildZHistogramFromBaseResult(baseResult, Number(x), Number(y), binSize);
+	const baseResult = await extractZAtXY(viewerOrPointclouds, x, y, {
+		...options,
+		keepFakeOctrees: true,
+	});
+	const histResult = buildZHistogramFromBaseResult(baseResult, Number(x), Number(y), binSize);
+	if (!options.keepFakeOctrees && !options.showInProfileWindow && baseResult.fakeOctrees) {
+		disposeFakeOctreeMap(baseResult.fakeOctrees);
+		baseResult.fakeOctrees = null;
+	}
+	return histResult;
 }
