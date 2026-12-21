@@ -9,7 +9,7 @@ export function createSegmentDistanceStats() {
 		wholeNodes: 0,
 		/** Drawn nodes measured per point in the shader. */
 		perPointNodes: 0,
-		/** Per-point nodes that had more nearby segments than maxSegmentsPerNode. */
+		/** Per-point nodes over maxSegmentsPerNode, measured through the hash grid. */
 		cappedNodes: 0,
 		/** Nodes resolved in this draw (cache misses), and the time it took, ms. */
 		resolvedNodes: 0,

@@ -8,7 +8,7 @@ import {FilterConstListType, FilterIntType} from "./utils/FilterConsts.js";
 import {PointCloudFilterList} from "./utils/Filter.js";
 import {Vector3} from "three";
 import {SEGMENT_DISTANCE_MODE} from "./utils/segment_distance/index.js";
-import {applySegmentDistanceNodeUniforms, prepareSegmentDistance, segmentDistanceOn, segmentDistanceOwner} from "./utils/segment_distance/gpu.js";
+import {applySegmentDistanceGridUniforms, applySegmentDistanceNodeUniforms, prepareSegmentDistance, segmentDistanceOn, segmentDistanceOwner} from "./utils/segment_distance/gpu.js";
 // import {LuminanceAlphaFormat, LuminanceFormat} from 'three';//deprecated since 152
 // import {RGFormat as LuminanceAlphaFormat, RedFormat as LuminanceFormat} from 'three';// TODO replace for the proper vaRIABLES AND gl.
 // import {RGFormat , RedFormat } from 'three';// TODO replace for the proper vaRIABLES AND gl.
@@ -2099,6 +2099,7 @@ export class Renderer {
 					shader.setUniform1i("uSegDistThresholdCount", state.thresholds.length);
 					shader.setUniform1f("uSegDistMinDistance", state.minDistance);
 					shader.setUniform1f("uSegDistMaxPointSize", state.maxPointSize);
+					applySegmentDistanceGridUniforms(shader, owner);
 				} else {
 					// No data yet: every point grey.
 					if (lColors) gl.uniform3fv(lColors, SEGMENT_DISTANCE_NO_DATA_COLORS);

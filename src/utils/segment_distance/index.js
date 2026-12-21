@@ -21,3 +21,4 @@ export {
 	levelForSpacing,
 } from './state.js';
 export {createSegmentDistanceStats} from './stats.js';
+export {SEGMENT_DISTANCE_MAX_CELL_ENTRIES, SEGMENT_DISTANCE_MAX_PROBES, buildSegmentHashGrid, cellHash} from './hashGrid.js';

@@ -12,6 +12,8 @@ import {
 	defaultSegmentDistanceResolver,
 	levelForSpacing,
 	SegmentGrid,
+	cellHash,
+	pointSegmentDistanceSq,
 } from '../src/utils/segment_distance/index.js';
 
 const T = [1, 2, 3];
@@ -250,7 +252,7 @@ test('nodes closer than minDistance always go per point', () => {
 	assert.deepEqual(res.indices, [0]);
 });
 
-test('over maxSegmentsPerNode measures against the segments nearest the node', () => {
+test('over maxSegmentsPerNode hands the node to the hash-grid lookup', () => {
 	const many = [];
 	for (let i = 0;i < 10;i++) many.push(0, i * 0.1, 0, 10, i * 0.1, 0);
 	const state = createSegmentDistanceState({
@@ -259,7 +261,7 @@ test('over maxSegmentsPerNode measures against the segments nearest the node', (
 	const res = resolveNodeSegments([5, 2, 0], 1.5, state);
 	assert.equal(res.capped, true);
 	assert.equal(res.band, -1);
-	assert.deepEqual(res.indices, [9, 8, 7, 6]); // the lines at y = 0.9 .. 0.6, nearest first
+	assert.deepEqual(res.indices, []);
 });
 
 test('segments that can never be nearest are dropped from a node', () => {
@@ -328,3 +330,65 @@ function randomInSphere(c, r, rng) {
 		}
 	}
 }
+
+// The shader's grid lookup (segmentDistanceGridBestSq) step for step in
+// float32: the point's cell and its 8 neighbours, then the band rules.
+function gridShaderBand(worldPoint, state) {
+	const f = Math.fround, g = state.hashGrid, o = state.origin, segs = state.segments;
+	const p = [f(worldPoint[0] - o[0]), f(worldPoint[1] - o[1]), f(worldPoint[2] - o[2])];
+	const cx0 = Math.floor(f(p[0] / f(g.cellSize))), cy0 = Math.floor(f(p[1] / f(g.cellSize)));
+	const minSq = f(state.minDistance * state.minDistance);
+	let best = -1;
+	for (let dy = -1;dy <= 1;dy++) {
+		for (let dx = -1;dx <= 1;dx++) {
+			const cx = cx0 + dx, cy = cy0 + dy;
+			for (let h = cellHash(cx, cy, g.hashMask), probe = 0;probe < 64;probe++, h = (h + 1) & g.hashMask) {
+				const [sx, sy, start, count] = g.slots.subarray(4 * h, 4 * h + 4);
+				if (count <= 0) break;
+				if (sx !== cx || sy !== cy) continue;
+				for (let k = 0;k < count;k++) {
+					const i = 6 * g.indices[start + k];
+					const local = [0, 1, 2, 3, 4, 5].map((j) => f(segs[i + j] - o[j % 3]));
+					const d2 = f(pointSegmentDistanceSq(p[0], p[1], p[2], local, 0));
+					if (d2 >= minSq && (best < 0 || d2 < best)) best = d2;
+				}
+				break;
+			}
+		}
+	}
+	if (best < 0) return state.thresholds.length;
+	const band = state.thresholds.findIndex((t) => best <= f(t * t));
+	return band < 0 ? state.thresholds.length : band;
+}
+
+function nearAnEdge(point, segs, edges) {
+	for (let i = 0;i < segs.length / 6;i++) {
+		const d = Math.sqrt(pointSegmentDistanceSq(point[0], point[1], point[2], segs, i));
+		if (edges.some((e) => Math.abs(d - e) < 1e-3)) return true;
+	}
+	return false;
+}
+
+for (const [label, offset] of [['local', [0, 0, 0]], ['UTM-scale', [701380.41, 3144070.86, 234.15]]]) {
+	for (const minDistance of [0, 0.5]) {
+		test(`hash-grid lookup agrees with bandAt (${label} coordinates, minDistance ${minDistance})`, () => {
+			const segs = Float64Array.from(randomSegments(300, 9), (v, i) => v + offset[i % 3]);
+			const state = createSegmentDistanceState({segments: segs, thresholds: T, colors: COLORS, minDistance}, 1);
+			const rng = lcg(21);
+			let wrong = 0, near = 0;
+			for (let n = 0;n < 4000;n++) {
+				// Includes points outside the segments' box (negative cells).
+				const pt = [rng() * 200 - 20 + offset[0], rng() * 200 - 20 + offset[1], rng() * 30 - 5 + offset[2]];
+				if (gridShaderBand(pt, state) !== bandAt(pt, segs, T, minDistance)) {
+					if (nearAnEdge(pt, segs, [...T, minDistance])) near++; else wrong++;
+				}
+			}
+			assert.equal(wrong, 0, `${wrong} wrong (${near} within 1 mm of an edge)`);
+		});
+	}
+}
+
+test('hash-grid cells are never narrower than the last threshold', () => {
+	const state = createSegmentDistanceState({segments: ONE, thresholds: [1, 2, 5], colors: COLORS, gridCellSize: 2}, 1);
+	assert.equal(state.hashGrid.cellSize, 5);
+});

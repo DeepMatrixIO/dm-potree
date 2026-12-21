@@ -3,6 +3,7 @@
 
 import {SEGMENT_DISTANCE_MAX_BANDS, validateThresholds} from './bands.js';
 import {SegmentGrid} from './SegmentGrid.js';
+import {buildSegmentHashGrid} from './hashGrid.js';
 import {simplifySegments} from './simplify.js';
 
 /** Default and largest per-node segment count (the shader's per-point loop length). */
@@ -16,8 +17,10 @@ export const SEGMENT_DISTANCE_LIMIT_MAX_SEGS = 1024;
  * @param {Array} options.colors thresholds.length + 1 colours, the last for safe:
  *   [r, g, b] in 0..1, {r, g, b}, or one flat array of 3 per colour
  * @param {number} [options.minDistance=0]
- * @param {number} [options.maxSegmentsPerNode=64]
- * @param {number} [options.gridCellSize] default: the last threshold, at least 1 m
+ * @param {number} [options.maxSegmentsPerNode=64] longest per-node list; nodes needing more
+ *   measure each point through the hash grid instead (exact, slower per point)
+ * @param {number} [options.gridCellSize] XY cell edge, m; default the last threshold, at least
+ *   1 m, and never below the last threshold. Smaller cells mean fewer segments per lookup
  * @param {number} [options.simplifyTolerance=0] m; merge nearly straight runs of connected
  *   segments so big nodes stay within maxSegmentsPerNode. Distances move by at most this much
  * @param {number} [options.coarseSimplifyTolerance=simplifyTolerance] m; largest tolerance for
@@ -73,9 +76,13 @@ export function createSegmentDistanceState(options, version) {
 
 	const input = segments instanceof Float64Array ? segments : Float64Array.from(segments);
 	const last = thresholds[n - 1];
-	const cellSize = gridCellSize > 0 ? gridCellSize : Math.max(last, 1);
+	// At least the last threshold wide: a point's cell and its 8 neighbours
+	// then list every segment that can put it inside a threshold.
+	const cellSize = gridCellSize > 0 ? Math.max(gridCellSize, last) : Math.max(last, 1);
 	const levels = buildLevels(input, simplifyTolerance, coarseSimplifyTolerance, cellSize);
 	const segs = levels[0].segments;
+	// Frame of the GPU copy (see gpu.js): keeps its 32-bit values corridor-sized.
+	const origin = segs.length >= 3 ? [segs[0], segs[1], segs[2]] : [0, 0, 0];
 
 	return {
 		segments: segs,
@@ -84,12 +91,13 @@ export function createSegmentDistanceState(options, version) {
 		colorUniform,
 		minDistance,
 		maxSegmentsPerNode: maxSegs,
-		// Frame of the GPU copy (see gpu.js): keeps its 32-bit values corridor-sized.
-		origin: segs.length >= 3 ? [segs[0], segs[1], segs[2]] : [0, 0, 0],
+		origin,
 		maxPointSize,
 		overlay: !!overlay,
 		version,
 		grid: levels[0].grid,
+		// Over the finest level, whose indices are also allSegments indices.
+		hashGrid: buildSegmentHashGrid(segs, origin, cellSize),
 		// Precision levels, finest first; level k's segment i is allSegments segment levels[k].first + i.
 		levels,
 		allSegments: concatSegments(levels),

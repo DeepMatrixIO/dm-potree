@@ -302,8 +302,15 @@ uniform vec3 uSegDistNodeCenter; // in the segment frame
 uniform int uSegDistOctantBands[8]; // per octant of the node box: a band, or -1 to measure
 uniform vec3 uSegDistBoxMid; // octant split point, in the segment frame
 uniform int uSegDistIndexTexel;
-uniform int uSegDistSegmentCount;
+uniform int uSegDistSegmentCount; // -1: look each point up in the hash grid
 uniform int uDistNodeBand;
+// Hash grid for nodes over maxSegmentsPerNode (src/utils/segment_distance/hashGrid.js).
+#define SEGMENT_DISTANCE_MAX_PROBES 64
+#define SEGMENT_DISTANCE_MAX_CELL_ENTRIES 1024
+uniform float uSegDistCellSize;
+uniform int uSegDistHashMask;
+uniform int uSegDistGridSlotTexel;
+uniform int uSegDistGridIndexTexel;
 
 vec4 segmentDistanceTexel(int t) {
 	return texelFetch(uSegDistTexture, ivec2(t % SEGMENT_DISTANCE_TEXTURE_WIDTH, t / SEGMENT_DISTANCE_TEXTURE_WIDTH), 0);
@@ -317,17 +324,12 @@ float segmentDistanceSq(vec3 p, vec3 a, vec3 b) {
 	return dot(d, d);
 }
 
-int computeSegmentDistanceBand() {
-	if(uDistNodeBand >= 0) {
-		return uDistNodeBand;
-	}
-	vec3 p = (uSegDistNodeToSegment * vec4(position, 1.0f)).xyz;
-	bvec3 upper = greaterThanEqual(p, uSegDistBoxMid);
-	int octantBand = uSegDistOctantBands[int(upper.x) + 2 * int(upper.y) + 4 * int(upper.z)];
-	if(octantBand >= 0) {
-		return octantBand;
-	}
-	float minSq = uSegDistMinDistance * uSegDistMinDistance;
+// Each returns the squared distance to the nearest segment not closer than
+// minDistance, or -1 if none; they stop early once it is within bandZeroSq.
+
+// The node's list, nearest first: past an entry whose centre distance minus
+// |p - centre| reaches the best so far, no later segment can be closer.
+float segmentDistanceListBestSq(vec3 p, float minSq, float bandZeroSq) {
 	float best = -1.0f;
 	float fromCenter = distance(p, uSegDistNodeCenter);
 	vec4 entries = vec4(0.0f);
@@ -336,7 +338,6 @@ int computeSegmentDistanceBand() {
 			entries = segmentDistanceTexel(uSegDistIndexTexel + (i >> 1));
 		}
 		vec2 entry = (i & 1) == 0 ? entries.xy : entries.zw; // (segment index, distance from the node centre)
-		// Nearest first: past here every segment is at least entry.y - fromCenter from p.
 		if(best >= 0.0f && entry.y - fromCenter >= sqrt(best) + 1e-3f) { // 1 mm: float32 slack
 			break;
 		}
@@ -348,10 +349,72 @@ int computeSegmentDistanceBand() {
 		if(best < 0.0f || d2 < best) {
 			best = d2;
 		}
-		if(uSegDistThresholdCount > 0 && best <= uSegDistThresholds[0] * uSegDistThresholds[0]) {
-			return 0; // already the most dangerous band: no other segment can change it
+		if(best <= bandZeroSq) {
+			return best;
 		}
 	}
+	return best;
+}
+
+// The point's XY cell and its 8 neighbours: exact, as cells are at least the last threshold wide.
+float segmentDistanceGridBestSq(vec3 p, float minSq, float bandZeroSq) {
+	float best = -1.0f;
+	ivec2 c0 = ivec2(floor(p.xy / uSegDistCellSize));
+	uint mask = uint(uSegDistHashMask);
+	for(int dy = -1; dy <= 1; dy++) {
+		for(int dx = -1; dx <= 1; dx++) {
+			ivec2 c = c0 + ivec2(dx, dy);
+			uint h = ((uint(c.x) * 73856093u) ^ (uint(c.y) * 19349663u)) & mask;
+			for(int probe = 0; probe < SEGMENT_DISTANCE_MAX_PROBES; probe++) {
+				vec4 slot = segmentDistanceTexel(uSegDistGridSlotTexel + int(h)); // (cx, cy, start, count)
+				if(slot.w <= 0.0f) {
+					break; // empty slot: no segment in this cell
+				}
+				if(int(slot.x) == c.x && int(slot.y) == c.y) {
+					int start = int(slot.z);
+					int count = int(slot.w);
+					for(int k = 0; k < SEGMENT_DISTANCE_MAX_CELL_ENTRIES; k++) {
+						if(k >= count) {
+							break;
+						}
+						int e = start + k;
+						int s = int(segmentDistanceTexel(uSegDistGridIndexTexel + (e >> 2))[e & 3]);
+						float d2 = segmentDistanceSq(p, segmentDistanceTexel(2 * s).xyz, segmentDistanceTexel(2 * s + 1).xyz);
+						if(d2 < minSq) {
+							continue;
+						}
+						if(best < 0.0f || d2 < best) {
+							best = d2;
+						}
+						if(best <= bandZeroSq) {
+							return best;
+						}
+					}
+					break;
+				}
+				h = (h + 1u) & mask;
+			}
+		}
+	}
+	return best;
+}
+
+int computeSegmentDistanceBand() {
+	if(uDistNodeBand >= 0) {
+		return uDistNodeBand;
+	}
+	vec3 p = (uSegDistNodeToSegment * vec4(position, 1.0f)).xyz;
+	bvec3 upper = greaterThanEqual(p, uSegDistBoxMid);
+	int octantBand = uSegDistOctantBands[int(upper.x) + 2 * int(upper.y) + 4 * int(upper.z)];
+	if(octantBand >= 0) {
+		return octantBand;
+	}
+	float minSq = uSegDistMinDistance * uSegDistMinDistance;
+	// Within the first threshold is already the most dangerous band: stop there.
+	float bandZeroSq = uSegDistThresholdCount > 0 ? uSegDistThresholds[0] * uSegDistThresholds[0] : -1.0f;
+	float best = uSegDistSegmentCount < 0
+		? segmentDistanceGridBestSq(p, minSq, bandZeroSq)
+		: segmentDistanceListBestSq(p, minSq, bandZeroSq);
 	if(best < 0.0f) {
 		return uSegDistThresholdCount;
 	}

@@ -1,7 +1,8 @@
 // Browser checks for the segment_distance colour mode (see segment_distance_test.html).
 //
 // 1. GPU vs CPU: the band function in pointcloud.vs, compiled as-is on the
-//    GPU and run with transform feedback, against bandAt() on 1,000 points.
+//    GPU and run with transform feedback, against bandAt() on 1,000 points,
+//    through the node list and through the hash grid.
 // 2. Single-band nodes: on pointclouds/modified, every node the resolver
 //    colours whole must agree with bandAt() on each of its real points.
 // 3. Frame time with the mode on and off.
@@ -115,7 +116,12 @@ void main() { c = vec4(1.0); }`;
 	// Points are in world coordinates (identity node matrix); the segment frame is world minus origin.
 	const nodeToSegment = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, -o[0], -o[1], -o[2], 1]);
 
+	for (const path of ['list', 'grid'])
 	for (const minDistance of [0, 0.5]) {
+		gl.uniform1f(u('uSegDistCellSize'), state.hashGrid.cellSize);
+		gl.uniform1i(u('uSegDistHashMask'), state.hashGrid.hashMask);
+		gl.uniform1i(u('uSegDistGridSlotTexel'), gpuData.gridSlotTexel);
+		gl.uniform1i(u('uSegDistGridIndexTexel'), gpuData.gridIndexTexel);
 		gl.uniform1fv(u('uSegDistThresholds[0]'), thr);
 		gl.uniform1i(u('uSegDistThresholdCount'), THRESHOLDS.length);
 		gl.uniform1f(u('uSegDistMinDistance'), minDistance);
@@ -123,7 +129,7 @@ void main() { c = vec4(1.0); }`;
 		gl.uniformMatrix4fv(u('uSegDistNodeToSegment'), false, nodeToSegment);
 		gl.uniform1i(u('uSegDistIndexTexel'), listTexel);
 		gl.uniform3f(u('uSegDistNodeCenter'), nodeCenter[0] - o[0], nodeCenter[1] - o[1], nodeCenter[2] - o[2]);
-		gl.uniform1i(u('uSegDistSegmentCount'), segCount);
+		gl.uniform1i(u('uSegDistSegmentCount'), path === 'grid' ? -1 : segCount);
 		gl.uniform1i(u('uDistNodeBand'), -1);
 		gl.uniform1iv(u('uSegDistOctantBands[0]'), new Int32Array(8).fill(-1));
 
@@ -164,7 +170,7 @@ void main() { c = vec4(1.0); }`;
 			}
 		}
 	}
-	report('GPU band function vs bandAt (1,000 points × minDistance 0 / 0.5)', mismatches === 0,
+	report('GPU band function vs bandAt (1,000 points × list / hash grid × minDistance 0 / 0.5)', mismatches === 0,
 		`${checked} checked, ${mismatches} mismatches, ${nearBoundary} within 1e-4 m of a threshold`);
 }
 
@@ -250,9 +256,8 @@ async function viewerChecks() {
 	report('shader compiles and renders with the mode on', errors.length === 0,
 		errors.length ? errors.join('\n') : `${viewer.scene.pointclouds.length} cloud, no errors`);
 
-	// Single-band nodes vs bandAt on their real points.
-	// Capped nodes measure only the segments nearest them (approximate),
-	// so they are counted but not compared.
+	// Single-band nodes vs bandAt on their real points. Capped nodes are
+	// per point through the hash grid (covered by the GPU check).
 	let whole = 0, perPoint = 0, capped = 0, pointsChecked = 0, wrong = 0, unresolved = 0, outside = 0;
 	const v = new Vector3();
 	const c = new Vector3();
@@ -260,7 +265,7 @@ async function viewerChecks() {
 	for (const node of pc.visibleNodes) {
 		const r = node._segmentDistance;
 		if (!r) { unresolved++; continue; }
-		if (r.capped) { capped++; continue; }
+		if (r.capped) capped++;
 		if (r.band < 0) { perPoint++; continue; }
 		whole++;
 		const sphere = node.getBoundingSphere();
@@ -280,13 +285,13 @@ async function viewerChecks() {
 	}
 	report('single-band nodes agree with bandAt on pointclouds/modified',
 		wrong === 0 && whole > 0 && unresolved === 0,
-		`${whole} whole-node, ${perPoint} per-point, ${capped} capped (not compared), ${unresolved} unresolved; ${pointsChecked} points checked, ${wrong} wrong, ${outside} outside their node sphere${firstWrong ? '\n  first: ' + firstWrong : ''}`);
+		`${whole} whole-node, ${perPoint} per-point, ${capped} of them over the cap (hash grid), ${unresolved} unresolved; ${pointsChecked} points checked, ${wrong} wrong, ${outside} outside their node sphere${firstWrong ? '\n  first: ' + firstWrong : ''}`);
 
 	// Settled octants of per-point nodes vs bandAt on their real points.
 	let octPoints = 0, octWrong = 0, octSettled = 0, octTotal = 0;
 	for (const node of pc.visibleNodes) {
 		const r = node._segmentDistance;
-		if (!r || r.band >= 0 || r.capped) continue;
+		if (!r || r.band >= 0) continue;
 		octTotal += 8;
 		octSettled += r.octantBands.filter((b) => b >= 0).length;
 		const box = node.getBoundingBox().clone().applyMatrix4(pc.matrixWorld);

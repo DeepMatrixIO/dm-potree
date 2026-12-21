@@ -5,6 +5,9 @@
 //
 // Texture layout, TEXTURE_WIDTH texels per row:
 //   segment i:     texel 2i = (a - origin, 0), texel 2i + 1 = (b - origin, 0)
+//   hash grid:     from `gridSlotTexel`, one slot per texel (cx, cy, start, count),
+//                  then from `gridIndexTexel` the cells' segment indices, 4 per texel
+//                  (see hashGrid.js); read by nodes over maxSegmentsPerNode
 //   a node's list: from texel `indexTexel`, 2 entries per texel, each
 //                  (segment index, distance from the node centre), nearest first
 // Segments are stored relative to state.origin (f64 on the CPU), and each node
@@ -26,7 +29,6 @@ const NO_OCTANT_BANDS = new Int32Array(8).fill(-1);
 const _identity = new Matrix4();
 const _toSegmentFrame = new Matrix4();
 const _nodeToSegment = new Matrix4();
-let _warnedOverflow = false;
 
 /** Whether this draw colours by segment distance: the full mode, or the overlay. */
 export function segmentDistanceOn(material, modeName) {
@@ -49,13 +51,16 @@ export class SegmentDistanceGpuData {
 		this.cursor = 0; // next free texel
 	}
 
-	/** Uploads the state's segments and drops every node list. */
+	/** Uploads the state's segments and hash grid, and drops every node list. */
 	reset(state) {
-		const s = state.allSegments, o = state.origin;
+		const s = state.allSegments, o = state.origin, grid = state.hashGrid;
 		const n = s.length / 6;
 		this.generation++;
+		this.gridSlotTexel = 2 * n;
+		this.gridIndexTexel = this.gridSlotTexel + grid.slots.length / 4;
+		this.segmentTexels = this.gridIndexTexel + Math.ceil(grid.indices.length / 4);
 		this.cursor = 0;
-		this.ensure(2 * n);
+		this.ensure(this.segmentTexels);
 		const data = this.texture.image.data;
 		for (let i = 0;i < n;i++) {
 			const t = 8 * i;
@@ -66,8 +71,9 @@ export class SegmentDistanceGpuData {
 			data[t + 5] = s[6 * i + 4] - o[1];
 			data[t + 6] = s[6 * i + 5] - o[2];
 		}
-		this.cursor = 2 * n;
-		this.segmentTexels = 2 * n;
+		data.set(grid.slots, 4 * this.gridSlotTexel);
+		data.set(grid.indices, 4 * this.gridIndexTexel);
+		this.cursor = this.segmentTexels;
 		this.texture.needsUpdate = true;
 	}
 
@@ -196,19 +202,12 @@ function resolveNode(octree, node, state, gpu, resolver) {
 
 	const box = worldBox(node, octree);
 	const res = resolver(node, {center, radius, box, spacing: nodeSpacing(node, octree), state, octree});
-	let band = res.band;
-	let indices = band < 0 ? (res.indices || []) : [];
-	if (indices.length > state.maxSegmentsPerNode) {
-		// A custom resolver returned more than allowed: be conservative.
-		if (!_warnedOverflow) {
-			_warnedOverflow = true;
-			console.warn(`segment_distance: resolver returned ${indices.length} segments for a node (max ${state.maxSegmentsPerNode}); colouring it as band 0`);
-		}
-		band = 0;
-		indices = [];
-	}
+	const band = res.band;
+	const indices = band < 0 ? (res.indices || []) : [];
+	// Over the cap (or a custom resolver's list is): each point uses the hash grid.
+	const useGrid = band < 0 && (!!res.capped || indices.length > state.maxSegmentsPerNode);
 
-	const list = nearestFirst(indices, center, state.allSegments);
+	const list = useGrid ? {indices: [], distances: []} : nearestFirst(indices, center, state.allSegments);
 	const indexTexel = list.indices.length > 0 ? gpu.allocate(list.indices, list.distances) : 0;
 
 	// node local → segment frame: translate(-origin) · sceneMatrix, in f64.
@@ -228,9 +227,10 @@ function resolveNode(octree, node, state, gpu, resolver) {
 			? Float32Array.of((box.min[0] + box.max[0]) / 2 - o[0], (box.min[1] + box.max[1]) / 2 - o[1], (box.min[2] + box.max[2]) / 2 - o[2])
 			: Float32Array.of(0, 0, 0),
 		band,
-		count: list.indices.length,
+		// -1: look each point up in the hash grid
+		count: useGrid ? -1 : list.indices.length,
 		indexTexel,
-		capped: !!res.capped,
+		capped: useGrid,
 	};
 	node._segmentDistance = resolved;
 	return resolved;
@@ -273,6 +273,15 @@ function sameMatrix(cached, elements) {
 		}
 	}
 	return true;
+}
+
+/** Hash-grid uniforms, the same for every node of a draw. */
+export function applySegmentDistanceGridUniforms(shader, owner) {
+	const gpu = owner.segmentDistanceGpu, grid = owner.segmentDistance.hashGrid;
+	shader.setUniform1f("uSegDistCellSize", grid.cellSize);
+	shader.setUniform1i("uSegDistHashMask", grid.hashMask);
+	shader.setUniform1i("uSegDistGridSlotTexel", gpu.gridSlotTexel);
+	shader.setUniform1i("uSegDistGridIndexTexel", gpu.gridIndexTexel);
 }
 
 /** Per-node uniforms for one draw; `resolved` comes from prepareSegmentDistance. */

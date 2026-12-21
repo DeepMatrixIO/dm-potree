@@ -838,11 +838,12 @@ export class PointCloudMaterial extends RawShaderMaterial {
 	 * @param {Array} options.colors thresholds.length + 1 colours in 0..1, the last for safe
 	 * @param {number} [options.minDistance=0]
 	 * @param {number} [options.maxSegmentsPerNode=64] most segments one node measures per point;
-	 *   a node needing more is measured against the ones nearest it (approximate for that node)
+	 *   a node needing more looks each point up in the hash grid (exact, slower per point)
 	 * @param {number} [options.simplifyTolerance=0] m; merge nearly straight runs of connected
 	 *   segments first, so big nodes fit. Distances move by at most this much
 	 * @param {number} [options.version] bump to invalidate per-node caches; auto-incremented when omitted
-	 * @param {number} [options.gridCellSize] XY grid cell, m; default the last threshold, at least 1
+	 * @param {number} [options.gridCellSize] XY grid cell, m; default the last threshold, at least 1,
+	 *   and never below the last threshold
 	 * @param {number} [options.maxPointSize=0] px; cap the size of points inside a threshold,
 	 *   so big points at coarse levels of detail do not inflate the coloured area. 0 = no cap
 	 * @param {boolean} [options.overlay=false] overlay on the active colour mode instead of

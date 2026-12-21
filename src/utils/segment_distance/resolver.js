@@ -15,8 +15,8 @@ import {levelForSpacing} from './state.js';
 /** Resolution of one node. */
 // {band: number, indices: number[], capped: boolean}
 //   band >= 0: the whole node is this band; band = -1: per point against `indices`.
-//   capped: more than maxSegmentsPerNode segments were relevant, so only the
-//   maxSegmentsPerNode nearest the node are measured (approximate for that node).
+//   capped: more than maxSegmentsPerNode segments were relevant; `indices` is
+//   empty and the shader finds each point's segments in the hash grid (exact).
 
 /**
  * @param {number[]} center world [x, y, z] of the node's bounding sphere
@@ -71,7 +71,7 @@ export function resolveNodeSegments(center, radius, state, box = null, candidate
 		}
 		if (lo < minLo) minLo = lo;
 		if (hi < minHi) minHi = hi;
-		near.push({i, dc, lo});
+		near.push({i, lo});
 	}
 
 	if (near.length === 0) {
@@ -90,11 +90,8 @@ export function resolveNodeSegments(center, radius, state, box = null, candidate
 		return {band: -1, indices: reachable.map((s) => s.i), capped: false};
 	}
 
-	// Too many for the shader: measure each point against the segments nearest
-	// the node. Exact for points whose nearest segment is among them; a point
-	// whose nearest segment was left out may read a larger distance.
-	reachable.sort((a, b) => a.dc - b.dc);
-	return {band: -1, indices: reachable.slice(0, maxSegmentsPerNode).map((s) => s.i), capped: true};
+	// Too long a list: each point looks up its own segments in the hash grid.
+	return {band: -1, indices: [], capped: true};
 }
 
 /**
