@@ -272,6 +272,9 @@ uniform sampler2D uLineDistanceTexture; // RGBA32F DataTexture (width 2048): [ve
 uniform int uLineDistanceTexWidth;
 uniform int uLineDistanceRenderersCount;
 uniform uvec4 uActiveLineFilterMask; // per-octree-node bitmask (up to 128 line filters) for AABB culling
+uniform mat4 uLineDistNodeToCorridor; // node-local -> corridor-local transform (origin subtracted in float64)
+uniform float uLineDistMaxPointSize; // optional px cap for line-distance colored points (0 = no cap)
+bool lineDistanceMatched = false;
 
 vec4 fetchLineDistanceVec4(int texelIdx) {
 	return texelFetch(
@@ -1559,8 +1562,10 @@ float lineSegmentDistance(vec3 point, vec3 lineStart, vec3 lineEnd) {
 	return sqrt(lineSegmentDistanceSq(point, lineStart, lineEnd));
 }
 
-/** Computes the squared Capsule Distance (1 RGBA32F texelFetch per vertex, branchless segment distance, no sqrt in loop). */
-float capsuleDistanceSq(vec3 point, int startTexel, int numVertices) {
+/** Computes the squared Capsule Distance (1 RGBA32F texelFetch per vertex, branchless segment distance, no sqrt in loop).
+ * Stops early if earlyExitSq > 0.0 and a segment is already within the innermost band.
+ */
+float capsuleDistanceSq(vec3 point, int startTexel, int numVertices, float earlyExitSq) {
 	float localMinSq = 1e20;
 #if defined(num_line_distance_filters) && num_line_distance_filters > 0
 	if(numVertices < 1) {
@@ -1578,10 +1583,17 @@ float capsuleDistanceSq(vec3 point, int startTexel, int numVertices) {
 		vec3 segEnd = fetchLineDistanceVec4(startTexel + i).xyz;
 		float segDistSq = lineSegmentDistanceSq(point, segStart, segEnd);
 		localMinSq = min(localMinSq, segDistSq);
+		if(earlyExitSq > 0.0f && localMinSq < earlyExitSq) {
+			break;
+		}
 		segStart = segEnd;
 	}
 #endif
 	return localMinSq;
+}
+
+float capsuleDistanceSq(vec3 point, int startTexel, int numVertices) {
+	return capsuleDistanceSq(point, startTexel, numVertices, -1.0f);
 }
 
 /** Computes the Capsule Distance (minimum distance from a 3D point to a polyline of n vertices / n - 1 segments)
@@ -2402,13 +2414,18 @@ bool doFiltering(bool isInside) {
 								int numColors = index2;
 
 								int vertexStart = dataOffset + numColors * 2; // 2 vec4 texels per range/color pair
-								float filterDistSq = capsuleDistanceSq(worldPosition.xyz, vertexStart, numVertices);
+								// Corridor-local point (origin subtracted in float64 on CPU for UTM precision)
+								vec3 corridorPos = (uLineDistNodeToCorridor * vec4(position, 1.0f)).xyz;
+								// Early-exit threshold when band 0 starts at 0 (innermost danger band)
+								vec2 band0 = numColors > 0 ? fetchLineDistanceVec4(dataOffset).xy : vec2(1.0f, 0.0f);
+								float earlyExitSq = (numColors > 0 && band0.x <= 0.0f) ? (band0.y * band0.y) : -1.0f;
+								float filterDistSq = capsuleDistanceSq(corridorPos, vertexStart, numVertices, earlyExitSq);
 
 								// Only take sqrt and test ranges if this linestring is closer than any previous match
 								if(filterDistSq < minLineDistanceSq) {
 									float filterDist = sqrt(filterDistSq);
 									for(int c = 0; c < numColors; c++) {
-										vec2 distRange = fetchLineDistanceVec4(dataOffset + c * 2).xy;
+										vec2 distRange = (c == 0) ? band0 : fetchLineDistanceVec4(dataOffset + c * 2).xy;
 
 										if(filterDist < distRange.y && filterDist >= distRange.x) {
 											assignedColor = fetchLineDistanceVec4(dataOffset + c * 2 + 1).rgb;
@@ -2416,6 +2433,7 @@ bool doFiltering(bool isInside) {
 											minLineDistance = filterDist;
 											olderColor = assignedColor;
 											globalValue = true;
+											lineDistanceMatched = true;
 											colorize = true;
 											highlight = false;
 											break;
@@ -2607,6 +2625,14 @@ void main() {
 
 	// CLIPPING
 	doClipping(isInside);//requires inside, also deals with profile clip boxes, which should be changed
+
+	#if defined(num_line_distance_filters) && num_line_distance_filters > 0
+	// Optional point size cap for line-distance colored points so coarse LOD splats don't bleed across bands
+	if(uLineDistMaxPointSize > 0.0f && lineDistanceMatched) {
+		gl_PointSize = min(gl_PointSize, uLineDistMaxPointSize);
+		vPointSize = gl_PointSize;
+	}
+	#endif
 
 #if defined(num_clipspheres) && num_clipspheres > 0
 	for(int i = 0; i < num_clipspheres; i++) {

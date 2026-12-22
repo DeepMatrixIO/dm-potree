@@ -854,6 +854,9 @@ export class Renderer {
 		// Precompute padded world-space AABBs for active line distance filters so we can cull
 		// octree nodes that don't intersect any line filter (up to 128 lines in a uvec4 bitmask).
 		const lActiveLineFilterMask = shader.uniformLocations["uActiveLineFilterMask"];
+		const lLineDistNodeToCorridor = shader.uniformLocations["uLineDistNodeToCorridor"];
+		const lineDistOrigin = material._lineDistanceOrigin || [0, 0, 0];
+		const lineDistMat4 = (lLineDistNodeToCorridor !== undefined) ? new Float32Array(16) : null;
 		const lineFilterBBoxes = (lActiveLineFilterMask !== undefined && material.lineDistanceFilters && material.lineDistanceFilters.length > 0)
 			? material.lineDistanceFilters.map(f => (typeof f.getLineBoundingBox === 'function' ? f.getLineBoundingBox() : null))
 			: null;
@@ -874,6 +877,19 @@ export class Renderer {
 
 			let world = (node.sceneNode && node.sceneNode.matrixWorld) ? node.sceneNode.matrixWorld : new Matrix4();
 			worldView.multiplyMatrices(view, world);//the world and view matrix is computed per node
+
+			// Upload corridor-local node transform (subtracting corridor origin in float64 to preserve UTM precision)
+			if (lineDistMat4) {
+				const we = world.elements;
+				for (let j = 0; j < 12; j++) {
+					lineDistMat4[j] = we[j];
+				}
+				lineDistMat4[12] = we[12] - lineDistOrigin[0];
+				lineDistMat4[13] = we[13] - lineDistOrigin[1];
+				lineDistMat4[14] = we[14] - lineDistOrigin[2];
+				lineDistMat4[15] = we[15];
+				gl.uniformMatrix4fv(lLineDistNodeToCorridor, false, lineDistMat4);
+			}
 
 			if (lineFilterBBoxes) {
 				activeLineMask[0] = 0;
@@ -2106,6 +2122,7 @@ export class Renderer {
 				// }
 				// shader.setUniform1i('uLineDistanceRenderersCount', material.uniforms.uLineDistanceRenderersCount.value);
 				shader.setUniform1i('uLineDistanceTexWidth', material.uniforms.uLineDistanceTexWidth.value);
+				shader.setUniform1f('uLineDistMaxPointSize', material.uniforms.uLineDistMaxPointSize.value);
 			}
 
 

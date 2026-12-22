@@ -73,6 +73,8 @@ export class PointCloudMaterial extends RawShaderMaterial {
 		this.lineDistanceFiltersTexture.unpackAlignment = 1;
 		this.lineDistanceFiltersTexture.needsUpdate = true;
 		this._lineDistanceDataKey = '';
+		this._lineDistanceOrigin = [0, 0, 0];
+		this._lineDistanceMaxPointSize = 0;
 
 
 		// adding all extra arrays for filtering and custom  rendering order for clips
@@ -203,8 +205,9 @@ export class PointCloudMaterial extends RawShaderMaterial {
 			uLineDistanceRenderersCount: {type: 'i', value: 0},//how many line distance rendererers are, just to toggle
 			// uLineDistanceRenderers: {type: 'iv', value: []},//per-filter metadata: [operator, numVertices, floatOffset, numRanges]
 
-			uLineDistanceTexture: {type: 't', value: this.lineDistanceFiltersTexture},//R32F float DataTexture
-			uLineDistanceTexWidth: {type: 'i', value: 1},
+			uLineDistanceTexture: {type: 't', value: this.lineDistanceFiltersTexture},//RGBA32F float DataTexture
+			uLineDistanceTexWidth: {type: 'i', value: 2048},
+			uLineDistMaxPointSize: {type: 'f', value: 0}, // px cap for line-distance colored points (0 = no cap)
 
 
 
@@ -735,6 +738,16 @@ export class PointCloudMaterial extends RawShaderMaterial {
 
 
 
+	get lineDistanceMaxPointSize() {
+		return this._lineDistanceMaxPointSize;
+	}
+
+	set lineDistanceMaxPointSize(value) {
+		const v = Number.isFinite(value) && value > 0 ? value : 0;
+		this._lineDistanceMaxPointSize = v;
+		this.uniforms.uLineDistMaxPointSize.value = v;
+	}
+
 	//is a mixed filter but data is set differently
 	//it also uses PointCloudRenderFilter
 	setLineDistanceRenderers(lineDistanceFilters) {
@@ -781,6 +794,25 @@ export class PointCloudMaterial extends RawShaderMaterial {
 			const height = Math.max(1, Math.ceil(Math.max(1, totalTexels) / width));
 			const texData = new Float32Array(width * height * 4);
 
+			// Compute corridor-local origin in float64 from first available vertex so float32
+			// texture coordinates stay small and accurate even for large UTM world coordinates.
+			let originX = 0, originY = 0, originZ = 0;
+			for (let i = 0; i < activeFilters.length; i++) {
+				const filter = activeFilters[i];
+				const vals = filter.float_filter_values || [];
+				const fl = (filter.filterList && filter.filterList.length > 0) ? filter.filterList[0] : null;
+				const numVertices = fl ? fl[1] : 0;
+				const numColors = fl ? fl[3] : 0;
+				const srcVStart = numColors * 5;
+				if (numVertices > 0 && vals.length >= srcVStart + 3) {
+					originX = vals[srcVStart];
+					originY = vals[srcVStart + 1];
+					originZ = vals[srcVStart + 2];
+					break;
+				}
+			}
+			this._lineDistanceOrigin = [originX, originY, originZ];
+
 			let t = 0; // texel index
 			for (let i = 0; i < activeFilters.length; i++) {
 				const filter = activeFilters[i];
@@ -804,14 +836,14 @@ export class PointCloudMaterial extends RawShaderMaterial {
 					t++;
 				}
 
-				// Vertex texels: 1 vec4 texel per xyz vertex
+				// Vertex texels relative to corridor origin (subtracted in float64 before float32 cast)
 				const srcVStart = numColors * 5;
 				for (let v = 0; v < numVertices; v++) {
 					const vBase = t * 4;
 					const srcV = srcVStart + v * 3;
-					texData[vBase] = vals[srcV] ?? 0;
-					texData[vBase + 1] = vals[srcV + 1] ?? 0;
-					texData[vBase + 2] = vals[srcV + 2] ?? 0;
+					texData[vBase] = (vals[srcV] ?? 0) - originX;
+					texData[vBase + 1] = (vals[srcV + 1] ?? 0) - originY;
+					texData[vBase + 2] = (vals[srcV + 2] ?? 0) - originZ;
 					t++;
 				}
 			}
