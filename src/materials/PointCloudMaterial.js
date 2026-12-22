@@ -74,7 +74,10 @@ export class PointCloudMaterial extends RawShaderMaterial {
 		this.lineDistanceFiltersTexture.needsUpdate = true;
 		this._lineDistanceDataKey = '';
 		this._lineDistanceOrigin = [0, 0, 0];
+		this._lineDistanceOriginAnchored = false;
 		this._lineDistanceMaxPointSize = 0;
+		this._mixedFiltersKey = '';
+		this._flattenedLogicalFilters = null;
 
 
 		// adding all extra arrays for filtering and custom  rendering order for clips
@@ -792,26 +795,47 @@ export class PointCloudMaterial extends RawShaderMaterial {
 
 			const width = 2048; // fixed power-of-2 for bit-shift shader indexing (& 2047, >> 11)
 			const height = Math.max(1, Math.ceil(Math.max(1, totalTexels) / width));
-			const texData = new Float32Array(width * height * 4);
 
-			// Compute corridor-local origin in float64 from first available vertex so float32
-			// texture coordinates stay small and accurate even for large UTM world coordinates.
-			let originX = 0, originY = 0, originZ = 0;
-			for (let i = 0; i < activeFilters.length; i++) {
-				const filter = activeFilters[i];
-				const vals = filter.float_filter_values || [];
-				const fl = (filter.filterList && filter.filterList.length > 0) ? filter.filterList[0] : null;
-				const numVertices = fl ? fl[1] : 0;
-				const numColors = fl ? fl[3] : 0;
-				const srcVStart = numColors * 5;
-				if (numVertices > 0 && vals.length >= srcVStart + 3) {
-					originX = vals[srcVStart];
-					originY = vals[srcVStart + 1];
-					originZ = vals[srcVStart + 2];
-					break;
+			// Anchor corridor-local origin once in float64 so animating vertex 0 doesn't
+			// shift every other line's relative coordinates; only re-anchor if filters are cleared
+			// or vertices drift > 10 km from the anchored origin.
+			if (activeFilters.length === 0) {
+				this._lineDistanceOrigin = [0, 0, 0];
+				this._lineDistanceOriginAnchored = false;
+			} else {
+				let firstX = null, firstY = null, firstZ = null;
+				for (let i = 0; i < activeFilters.length; i++) {
+					const filter = activeFilters[i];
+					const vals = filter.float_filter_values || [];
+					const fl = (filter.filterList && filter.filterList.length > 0) ? filter.filterList[0] : null;
+					const numVertices = fl ? fl[1] : 0;
+					const numColors = fl ? fl[3] : 0;
+					const srcVStart = numColors * 5;
+					if (numVertices > 0 && vals.length >= srcVStart + 3) {
+						firstX = vals[srcVStart];
+						firstY = vals[srcVStart + 1];
+						firstZ = vals[srcVStart + 2];
+						break;
+					}
+				}
+				if (firstX !== null) {
+					const dx = firstX - this._lineDistanceOrigin[0];
+					const dy = firstY - this._lineDistanceOrigin[1];
+					const dz = firstZ - this._lineDistanceOrigin[2];
+					if (!this._lineDistanceOriginAnchored || (dx * dx + dy * dy + dz * dz) > 1e8) {
+						this._lineDistanceOrigin = [firstX, firstY, firstZ];
+						this._lineDistanceOriginAnchored = true;
+					}
 				}
 			}
-			this._lineDistanceOrigin = [originX, originY, originZ];
+			const [originX, originY, originZ] = this._lineDistanceOrigin;
+
+			// Reuse existing Float32Array in-place when dimensions match (zero per-frame heap allocation)
+			const existingImg = this.lineDistanceFiltersTexture.image;
+			const reuseBuffer = existingImg && existingImg.data &&
+				existingImg.width === width && existingImg.height === height &&
+				existingImg.data.length === width * height * 4;
+			const texData = reuseBuffer ? existingImg.data : new Float32Array(width * height * 4);
 
 			let t = 0; // texel index
 			for (let i = 0; i < activeFilters.length; i++) {
@@ -826,6 +850,8 @@ export class PointCloudMaterial extends RawShaderMaterial {
 					const rBase = t * 4;
 					texData[rBase] = vals[c * 2] ?? 0;
 					texData[rBase + 1] = vals[c * 2 + 1] ?? 0;
+					texData[rBase + 2] = 0;
+					texData[rBase + 3] = 0;
 					t++;
 
 					const cBase = t * 4;
@@ -833,6 +859,7 @@ export class PointCloudMaterial extends RawShaderMaterial {
 					texData[cBase] = vals[srcC] ?? 0;
 					texData[cBase + 1] = vals[srcC + 1] ?? 0;
 					texData[cBase + 2] = vals[srcC + 2] ?? 0;
+					texData[cBase + 3] = 0;
 					t++;
 				}
 
@@ -844,15 +871,21 @@ export class PointCloudMaterial extends RawShaderMaterial {
 					texData[vBase] = (vals[srcV] ?? 0) - originX;
 					texData[vBase + 1] = (vals[srcV + 1] ?? 0) - originY;
 					texData[vBase + 2] = (vals[srcV + 2] ?? 0) - originZ;
+					texData[vBase + 3] = 0;
 					t++;
 				}
 			}
 
-			this.lineDistanceFiltersTexture.image = {
-				data: texData,
-				width: width,
-				height: height,
-			};
+			if (!reuseBuffer) {
+				this.lineDistanceFiltersTexture.image = {
+					data: texData,
+					width: width,
+					height: height,
+				};
+			}
+			// Mark only the populated rows dirty so WebGLTexture.update() uses partial texSubImage2D
+			this.lineDistanceFiltersTexture._dirtyRowStart = 0;
+			this.lineDistanceFiltersTexture._dirtyRowCount = Math.max(1, Math.ceil(Math.max(1, t) / width));
 			this.lineDistanceFiltersTexture.needsUpdate = true;
 			this.uniforms.uLineDistanceTexWidth.value = width;
 		}
@@ -875,11 +908,29 @@ export class PointCloudMaterial extends RawShaderMaterial {
 		}
 		this.mixedFilters = filters;//sets the array
 
-		//filters are flattened
+		// Compute a lightweight signature to skip redundant flattening & allocations on steady frames
+		let keyParts = String(filters.length);
+		for (let i = 0; i < filters.length; i++) {
+			const f = filters[i];
+			const flLen = f.filterList ? f.filterList.length : 0;
+			const fl0 = (flLen > 0 && f.filterList[0]) ? f.filterList[0][1] : 0;
+			const fl3 = (flLen > 0 && f.filterList[0]) ? f.filterList[0][3] : 0;
+			const ivLen = f.integer_filter_values ? f.integer_filter_values.length : 0;
+			const fvLen = f.float_filter_values ? f.float_filter_values.length : 0;
+			keyParts += `|${f.intType},${f._dataVersion || 0},${flLen},${fl0},${fl3},${ivLen},${fvLen}`;
+		}
+
+		if (keyParts === this._mixedFiltersKey && this._flattenedLogicalFilters !== null) {
+			return;
+		}
+		this._mixedFiltersKey = keyParts;
+
+		//filters are flattened once and cached for PotreeRenderer.renderOctree()
 		let logicalFilters = this.mixedFilters.filter((filter) => (filter.intType == FilterIntType.LOGICAL));//in case of attribute index, [x,y,z] = [-1,-2,-3]
 		let pcfilterlist = new PointCloudFilterList()
 		logicalFilters.forEach((filter) => {pcfilterlist.addFilter(filter)});
 		let flat = pcfilterlist.flatten();
+		this._flattenedLogicalFilters = flat;
 
 		this.filterPackedAttributes = flat.attributeList;//this is for potreeRenderer to pack extra attributes except for position, which is already there
 

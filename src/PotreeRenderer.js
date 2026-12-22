@@ -528,15 +528,47 @@ class WebGLTexture {
 		if (texture instanceof DataTexture) {
 			data = texture.image.data;
 
-			gl.texParameteri(this.target, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-			gl.texParameteri(this.target, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+			const canSubImage =
+				this._allocatedWidth === width &&
+				this._allocatedHeight === height &&
+				this._allocatedInternalFormat === internalFormat &&
+				this._allocatedSrcFormat === srcFormat &&
+				this._allocatedSrcType === srcType;
 
-			gl.texParameteri(this.target, gl.TEXTURE_MAG_FILTER, paramThreeToGL(gl, texture.magFilter));
-			gl.texParameteri(this.target, gl.TEXTURE_MIN_FILTER, paramThreeToGL(gl, texture.minFilter));
+			if (canSubImage) {
+				// In-place GPU texture update (avoids full GPU memory reallocation during animations)
+				if (texture._dirtyRowStart !== undefined && texture._dirtyRowCount > 0 &&
+					texture._dirtyRowStart >= 0 && texture._dirtyRowStart + texture._dirtyRowCount <= height) {
+					const channels = (srcFormat === gl.RGBA) ? 4 : (srcFormat === gl.RGB ? 3 : (srcFormat === gl.RG ? 2 : 1));
+					const startElem = texture._dirtyRowStart * width * channels;
+					const endElem = (texture._dirtyRowStart + texture._dirtyRowCount) * width * channels;
+					gl.texSubImage2D(this.target, level, 0, texture._dirtyRowStart,
+						width, texture._dirtyRowCount, srcFormat, srcType,
+						data.subarray(startElem, endElem));
+					texture._dirtyRowCount = 0;
+				} else {
+					gl.texSubImage2D(this.target, level, 0, 0,
+						width, height, srcFormat, srcType,
+						data);
+				}
+			} else {
+				gl.texParameteri(this.target, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+				gl.texParameteri(this.target, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
 
-			gl.texImage2D(this.target, level, internalFormat,
-				width, height, border, srcFormat, srcType,
-				data);
+				gl.texParameteri(this.target, gl.TEXTURE_MAG_FILTER, paramThreeToGL(gl, texture.magFilter));
+				gl.texParameteri(this.target, gl.TEXTURE_MIN_FILTER, paramThreeToGL(gl, texture.minFilter));
+
+				gl.texImage2D(this.target, level, internalFormat,
+					width, height, border, srcFormat, srcType,
+					data);
+
+				this._allocatedWidth = width;
+				this._allocatedHeight = height;
+				this._allocatedInternalFormat = internalFormat;
+				this._allocatedSrcFormat = srcFormat;
+				this._allocatedSrcType = srcType;
+				texture._dirtyRowCount = 0;
+			}
 		} else if ((texture instanceof CanvasTexture) || (texture instanceof Texture)) {
 			data = texture.image;
 
@@ -2060,9 +2092,13 @@ export class Renderer {
 					//gl.uniform1fv(lFilterAttributes, material.uniforms.filterAttributes.value);//attribute index for packed values
 
 
-					let pcfilterlist = new PointCloudFilterList()
-					filters.forEach((filter) => {pcfilterlist.addFilter(filter)});
-					let flat = pcfilterlist.flatten();
+					// Reuse flattened logical filters cached in PointCloudMaterial.setMixedFilters()
+					let flat = material._flattenedLogicalFilters;
+					if (!flat) {
+						let pcfilterlist = new PointCloudFilterList();
+						filters.forEach((filter) => {pcfilterlist.addFilter(filter)});
+						flat = pcfilterlist.flatten();
+					}
 					let visibleClasses = [];
 
 

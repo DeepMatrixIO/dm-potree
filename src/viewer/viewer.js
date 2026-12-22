@@ -2904,9 +2904,7 @@ export class Viewer extends EventDispatcher {
 				return true;
 			});
 			for (let pointcloud of visiblePointClouds) {
-				pointcloud.material.setMixedFilters(mixedFilters);//joint list of filters, spatial and logical, and others. Set defines them properly. Taken care in potreerenderer
-				pointcloud.material.updateShaderSource();
-
+				pointcloud.material.setMixedFilters(mixedFilters);//joint list of filters, spatial and logical, and others. Set defines only when changed.
 			}
 
 		}
