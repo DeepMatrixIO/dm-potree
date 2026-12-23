@@ -849,6 +849,9 @@ export class PointCloudMaterial extends RawShaderMaterial {
 	 * @param {boolean} [options.overlay=false] overlay on the active colour mode instead of
 	 *   replacing it: only points inside a threshold are recoloured, the rest keep their colour.
 	 *   No need to set activeAttributeName.
+	 * @param {number[]|null} [options.classifications] classification codes (0..255) to colour,
+	 *   e.g. [5] for high vegetation; points of other classes keep their colour (safe band).
+	 *   Empty or omitted = every class
 	 */
 	setSegmentDistance(options) {
 		if (options === null || options === undefined) {

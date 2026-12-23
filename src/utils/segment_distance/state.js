@@ -30,6 +30,8 @@ export const SEGMENT_DISTANCE_LIMIT_MAX_SEGS = 1024;
  *   this, so coarse levels of detail do not inflate the coloured area. 0 = no cap
  * @param {boolean} [options.overlay=false] keep the active colour mode and recolour only
  *   points inside a threshold (the safe colour is then unused)
+ * @param {number[]|null} [options.classifications] classification codes (0..255) to colour;
+ *   points of any other class stay safe. Empty or omitted = every class
  * @param {number} version
  */
 export function createSegmentDistanceState(options, version) {
@@ -44,6 +46,7 @@ export function createSegmentDistanceState(options, version) {
 		coarseSimplifyTolerance = simplifyTolerance,
 		maxPointSize = 0,
 		overlay = false,
+		classifications = null,
 	} = options;
 
 	if (!segments || segments.length % 6 !== 0) {
@@ -62,6 +65,7 @@ export function createSegmentDistanceState(options, version) {
 	if (!Number.isFinite(maxPointSize) || maxPointSize < 0) {
 		throw new Error('segment_distance: maxPointSize must be a finite number >= 0');
 	}
+	const classMask = classificationMask(classifications);
 	const maxSegs = Math.floor(maxSegmentsPerNode);
 	if (!(maxSegs >= 1 && maxSegs <= SEGMENT_DISTANCE_LIMIT_MAX_SEGS)) {
 		throw new Error(`segment_distance: maxSegmentsPerNode must be 1 to ${SEGMENT_DISTANCE_LIMIT_MAX_SEGS}`);
@@ -94,6 +98,8 @@ export function createSegmentDistanceState(options, version) {
 		origin,
 		maxPointSize,
 		overlay: !!overlay,
+		// One bit per classification code, 32 codes per int; null = every class.
+		classMask,
 		version,
 		grid: levels[0].grid,
 		// Over the finest level, whose indices are also allSegments indices.
@@ -102,6 +108,45 @@ export function createSegmentDistanceState(options, version) {
 		levels,
 		allSegments: concatSegments(levels),
 	};
+}
+
+/** Number of ints in a classification mask (32 codes each, 256 codes). */
+export const SEGMENT_DISTANCE_CLASS_MASK_INTS = 8;
+
+/**
+ * Bit mask of the classification codes to colour, or null for every class.
+ * Bit `c & 31` of int `c >> 5` is set for code c.
+ */
+export function classificationMask(classifications) {
+	if (classifications === null || classifications === undefined) {
+		return null;
+	}
+	if (!Array.isArray(classifications) && !ArrayBuffer.isView(classifications)) {
+		throw new Error('segment_distance: classifications must be an array of codes 0..255');
+	}
+	if (classifications.length === 0) {
+		return null;
+	}
+	const mask = new Int32Array(SEGMENT_DISTANCE_CLASS_MASK_INTS);
+	for (const code of classifications) {
+		if (!Number.isInteger(code) || code < 0 || code > 255) {
+			throw new Error('segment_distance: classifications must be integer codes 0..255');
+		}
+		mask[code >> 5] |= 1 << (code & 31);
+	}
+	return mask;
+}
+
+/** True when `code` is coloured under `mask` (null = every class). */
+export function classAllowed(mask, code) {
+	if (!mask) {
+		return true;
+	}
+	const c = Math.round(code);
+	if (c < 0 || c > 255) {
+		return false;
+	}
+	return ((mask[c >> 5] >>> (c & 31)) & 1) === 1;
 }
 
 // A node may use a level whose tolerance is at most this share of its point spacing.

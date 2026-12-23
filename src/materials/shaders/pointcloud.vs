@@ -295,6 +295,11 @@ uniform float uSegDistThresholds[SEGMENT_DISTANCE_MAX_BANDS];
 uniform int uSegDistThresholdCount;
 uniform vec3 uSegDistColors[SEGMENT_DISTANCE_MAX_BANDS + 1];
 uniform float uSegDistMinDistance;
+// Classification filter: when uSegDistClassFilter is 1, only points whose
+// class bit is set in uSegDistClassMask (32 codes per int) are banded; the
+// rest are safe. Matches classAllowed() in src/utils/segment_distance/state.js.
+uniform int uSegDistClassFilter;
+uniform int uSegDistClassMask[8];
 // Segments and per-node index lists: layout in src/utils/segment_distance/gpu.js.
 uniform highp sampler2D uSegDistTexture;
 uniform mat4 uSegDistNodeToSegment;
@@ -399,7 +404,22 @@ float segmentDistanceGridBestSq(vec3 p, float minSq, float bandZeroSq) {
 	return best;
 }
 
+bool segmentDistanceClassAllowed() {
+	if(uSegDistClassFilter == 0) {
+		return true;
+	}
+	int c = int(classification + 0.5f);
+	if(c < 0 || c > 255) {
+		return false;
+	}
+	return ((uSegDistClassMask[c >> 5] >> (c & 31)) & 1) == 1;
+}
+
 int computeSegmentDistanceBand() {
+	// Checked first: a node-wide band still leaves other classes untouched.
+	if(!segmentDistanceClassAllowed()) {
+		return uSegDistThresholdCount;
+	}
 	if(uDistNodeBand >= 0) {
 		return uDistNodeBand;
 	}

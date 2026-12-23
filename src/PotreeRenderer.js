@@ -2093,9 +2093,13 @@ export class Renderer {
 				const state = owner ? owner.segmentDistance : null;
 				const lThresholds = shader.uniformLocations["uSegDistThresholds[0]"];
 				const lColors = shader.uniformLocations["uSegDistColors[0]"];
+				const lClassMask = shader.uniformLocations["uSegDistClassMask[0]"];
 				if (state) {
 					if (lThresholds) gl.uniform1fv(lThresholds, state.thresholdUniform);
 					if (lColors) gl.uniform3fv(lColors, state.colorUniform);
+					// Classification filter: only listed classes are banded.
+					shader.setUniform1i("uSegDistClassFilter", state.classMask ? 1 : 0);
+					if (lClassMask && state.classMask) gl.uniform1iv(lClassMask, state.classMask);
 					shader.setUniform1i("uSegDistThresholdCount", state.thresholds.length);
 					shader.setUniform1f("uSegDistMinDistance", state.minDistance);
 					shader.setUniform1f("uSegDistMaxPointSize", state.maxPointSize);
@@ -2106,6 +2110,7 @@ export class Renderer {
 					shader.setUniform1i("uSegDistThresholdCount", 0);
 					shader.setUniform1f("uSegDistMinDistance", 0);
 					shader.setUniform1f("uSegDistMaxPointSize", 0);
+					shader.setUniform1i("uSegDistClassFilter", 0);
 				}
 			}
 

@@ -14,6 +14,8 @@ import {
 	SegmentGrid,
 	cellHash,
 	pointSegmentDistanceSq,
+	classAllowed,
+	classificationMask,
 } from '../src/utils/segment_distance/index.js';
 
 const T = [1, 2, 3];
@@ -391,4 +393,29 @@ for (const [label, offset] of [['local', [0, 0, 0]], ['UTM-scale', [701380.41, 3
 test('hash-grid cells are never narrower than the last threshold', () => {
 	const state = createSegmentDistanceState({segments: ONE, thresholds: [1, 2, 5], colors: COLORS, gridCellSize: 2}, 1);
 	assert.equal(state.hashGrid.cellSize, 5);
+});
+
+test('classifications build a mask of the listed codes; empty or omitted means every class', () => {
+	const all = createSegmentDistanceState({segments: ONE, thresholds: T, colors: COLORS}, 1);
+	assert.equal(all.classMask, null);
+	assert.equal(createSegmentDistanceState({segments: ONE, thresholds: T, colors: COLORS, classifications: []}, 1).classMask, null);
+
+	const veg = createSegmentDistanceState({segments: ONE, thresholds: T, colors: COLORS, classifications: [3, 4, 5, 255]}, 1);
+	for (const code of [3, 4, 5, 255]) {
+		assert.equal(classAllowed(veg.classMask, code), true, `code ${code}`);
+	}
+	for (const code of [0, 1, 2, 6, 31, 32, 254]) {
+		assert.equal(classAllowed(veg.classMask, code), false, `code ${code}`);
+	}
+	// Bit 31 of an int (code 31, 63, ...) survives the signed Int32Array.
+	assert.equal(classAllowed(classificationMask([31, 63]), 31), true);
+	assert.equal(classAllowed(classificationMask([31, 63]), 63), true);
+	assert.equal(classAllowed(null, 17), true);
+});
+
+test('classifications reject codes outside 0..255', () => {
+	assert.throws(() => classificationMask([256]));
+	assert.throws(() => classificationMask([-1]));
+	assert.throws(() => classificationMask([2.5]));
+	assert.throws(() => classificationMask('5'));
 });

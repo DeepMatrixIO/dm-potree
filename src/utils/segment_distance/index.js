@@ -15,8 +15,11 @@ export {
 export {SegmentGrid} from './SegmentGrid.js';
 export {defaultSegmentDistanceResolver, resolveNodeSegments, resolveOctantBands} from './resolver.js';
 export {
+	SEGMENT_DISTANCE_CLASS_MASK_INTS,
 	SEGMENT_DISTANCE_DEFAULT_MAX_SEGS,
 	SEGMENT_DISTANCE_LIMIT_MAX_SEGS,
+	classAllowed,
+	classificationMask,
 	createSegmentDistanceState,
 	levelForSpacing,
 } from './state.js';
