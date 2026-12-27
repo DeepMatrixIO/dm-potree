@@ -1,8 +1,8 @@
 // import { AmbientLight, BoxGeometry,  Euler,  Mesh, MeshBasicMaterial, PerspectiveCamera, Raycaster, Scene, SphereGeometry, Vector2, Vector3, WebGLRenderer } from 'three';
 // import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls';
 
-// import {Potree, PScene, Viewer} from '../src/PotreeGlobal.js';//as index is changed name to potree_module
-import {Potree, PScene, Viewer} from '../dist/potree_module.js';//as index is changed name to potree_module
+// import {Potree, PScene, Viewer} from '../dist/potree_module.js';//as index is changed name to potree_module
+import {Potree, PScene, Viewer} from '../src/potree_module.js';//live ES module source for Vite dev
 
 
 let initialized = false;

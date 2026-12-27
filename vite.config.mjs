@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {defineConfig} from 'vite';
@@ -31,6 +32,76 @@ export default defineConfig({
 				server.middlewares.use((req, res, next) => {
 					if (req.url === '/feature_test') {
 						req.url = '/feature_test.html';
+					} else if (req.url === '/catalogue') {
+						req.url = '/catalogue.html';
+					} else if (req.url === '/api/catalogue') {
+						const exampleDir = path.resolve(__dirname, 'example');
+						const thumbDir = path.resolve(exampleDir, 'thumbnails');
+						const thumbFiles = fs.existsSync(thumbDir) ? new Set(fs.readdirSync(thumbDir)) : new Set();
+
+						const findThumb = (base) => {
+							for (const ext of ['.png', '.jpg', '.jpeg', '.webp']) {
+								if (thumbFiles.has(base + ext)) {
+									return `/example/thumbnails/${encodeURIComponent(base + ext)}`;
+								}
+							}
+							return null;
+						};
+
+						const formatLabel = (filename) => filename
+							.replace(/\.html$/i, '')
+							.replace(/[_-]+/g, ' ')
+							.replace(/\b\w/g, c => c.toUpperCase());
+
+						const categorize = (filename) => {
+							const lower = filename.toLowerCase();
+							if (lower.startsWith('extra_attributes')) return 'Extra Attributes';
+							if (lower.startsWith('cesium')) return 'Cesium';
+							if (lower.startsWith('ept') || lower.startsWith('copc') || lower.includes('las') || lower.includes('laz') || lower === 'arena4d.html') return 'Formats / EPT';
+							if (lower.startsWith('vr_')) return 'VR';
+							return 'General';
+						};
+
+						const items = [
+							{
+								label: 'Basic Example',
+								file: 'index.html (example/index.js)',
+								url: '/index.html',
+								thumb: findThumb('viewer'),
+								category: 'Featured',
+								featured: true,
+							},
+							{
+								label: 'Feature Test Suite',
+								file: 'feature_test.html (example/feature_test.js)',
+								url: '/feature_test.html',
+								thumb: null,
+								category: 'Featured',
+								featured: true,
+							},
+						];
+
+						if (fs.existsSync(exampleDir)) {
+							const files = fs.readdirSync(exampleDir)
+								.filter(f => f.toLowerCase().endsWith('.html'))
+								.sort((a, b) => a.localeCompare(b));
+
+							for (const file of files) {
+								const base = file.replace(/\.html$/i, '');
+								items.push({
+									label: formatLabel(file),
+									file: `example/${file}`,
+									url: `/example/${encodeURIComponent(file)}`,
+									thumb: findThumb(base),
+									category: categorize(file),
+									featured: false,
+								});
+							}
+						}
+
+						res.setHeader('Content-Type', 'application/json');
+						res.end(JSON.stringify({items}));
+						return;
 					}
 					next();
 				});

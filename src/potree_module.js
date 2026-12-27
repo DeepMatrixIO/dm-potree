@@ -74,7 +74,7 @@ export {ProfileFakeOctree} from "./viewer/profile.js";
 export {ScreenBoxSelectTool} from "./utils/ScreenBoxSelectTool.js";
 export {SpotLightHelper} from "./utils/SpotLightHelper.js";
 export {TransformationTool} from "./utils/TransformationTool.js";
-export {Volume,SphereVolume} from "./utils/Volume.js";
+export {Volume, BoxVolume, SphereVolume} from "./utils/Volume.js";
 export {TetrahedralBoxVolume, TetrahedralVolume} from "./utils/TetrahedralBoxVolume.js";
 export {TetrahedralLineVolume, TetrahedralLineTool, TetrahedralSegmentBox, TetLineTool} from "./utils/TetrahedralLineVolume.js";
 export {VolumeTool} from "./utils/VolumeTool.js";
