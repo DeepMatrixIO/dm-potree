@@ -47,13 +47,15 @@ export class PathAnimation {
 		//required global access to viewer or make it independent
 
 
+		const tween = this.tween;
 		setTimeout(() => {
-			this.tween.start();
+			if (this.tween !== tween || !tween) return;
+			tween.start();
 
 			const animate = (time = 0) => {
+				if (this.tween !== tween || !tween) return;
 				requestAnimationFrame(animate);
-				this.tween.update(time);
-
+				tween.update(time);
 			};
 			animate();
 
