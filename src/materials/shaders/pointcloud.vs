@@ -1327,11 +1327,9 @@ bool pointInClipPolygon(vec3 point, int polyIdx) {
 // point is not strictly required to be passed as parameter
 // point is defined in local positino, but transformed to world position, and taken back to local position wrt cube
 bool pointInClipBox(mat4 clipBoxInvMat, vec3 point) {
-	// every clipBox is defined as an inverse matrix taking from world to local space
-	// so checking in within -0.5 and 0.5 in all axes.
-	// point in local coords, not worls
-
-	vec4 clipPosition = clipBoxInvMat * modelMatrix * vec4(point, 1.0f);
+	// clipBoxInvMat is pre-multiplied on CPU in float64 as (boxInverse * nodeWorld),
+	// mapping node-local 'point' directly into box-local [-0.5, 0.5] space without float32 UTM jitter.
+	vec4 clipPosition = clipBoxInvMat * vec4(point, 1.0f);
 	bool inside = -0.5f <= clipPosition.x && clipPosition.x <= 0.5f;
 	inside = inside && -0.5f <= clipPosition.y && clipPosition.y <= 0.5f;
 	inside = inside && -0.5f <= clipPosition.z && clipPosition.z <= 0.5f;

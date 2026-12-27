@@ -1008,6 +1008,26 @@ export class Renderer {
 			}
 			gl.uniformMatrix4fv(lModelView, false, mat4holder);
 
+			// Pre-multiply clipBoxes[k].inverse * world in float64 per node to prevent
+			// float32 catastrophic cancellation on large (e.g. UTM) coordinates
+			if (material.clipBoxes && material.clipBoxes.length > 0) {
+				const lClipBoxes = shader.uniformLocations["clipBoxes[0]"];
+				if (lClipBoxes) {
+					const nBoxes = material.clipBoxes.length;
+					if (!this._clipBoxLocalBuf || this._clipBoxLocalBuf.length !== nBoxes * 16) {
+						this._clipBoxLocalBuf = new Float32Array(nBoxes * 16);
+					}
+					if (!this._clipBoxTmpMat) {
+						this._clipBoxTmpMat = new Matrix4();
+					}
+					for (let k = 0; k < nBoxes; k++) {
+						this._clipBoxTmpMat.multiplyMatrices(material.clipBoxes[k].inverse, world);
+						this._clipBoxLocalBuf.set(this._clipBoxTmpMat.elements, k * 16);
+					}
+					gl.uniformMatrix4fv(lClipBoxes, false, this._clipBoxLocalBuf);
+				}
+			}
+
 
 			/////////////////////////////////////////////////////////////////////////////////////
 			// clip polygons
