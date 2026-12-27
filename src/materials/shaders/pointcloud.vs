@@ -358,6 +358,22 @@ uniform bool backfaceCulling;
 uniform sampler2D uShadowMap[num_shadowmaps];
 uniform mat4 uShadowWorldView[num_shadowmaps];
 uniform mat4 uShadowProj[num_shadowmaps];
+
+vec4 sampleShadowMap(int idx, vec2 uv) {
+	#if num_shadowmaps > 0
+	if(idx == 0) return texture(uShadowMap[0], uv);
+	#endif
+	#if num_shadowmaps > 1
+	if(idx == 1) return texture(uShadowMap[1], uv);
+	#endif
+	#if num_shadowmaps > 2
+	if(idx == 2) return texture(uShadowMap[2], uv);
+	#endif
+	#if num_shadowmaps > 3
+	if(idx == 3) return texture(uShadowMap[3], uv);
+	#endif
+	return vec4(1.0f);
+}
 #endif
 
 out vec3 vColor;
@@ -2684,7 +2700,7 @@ void main() {
 		float bias = vRadius * 2.0f;
 
 		for(int j = 0; j < 9; j++) {
-			vec4 depthMapValue = texture(uShadowMap[i], vec2(u, v) + sampleLocations[j]);
+			vec4 depthMapValue = sampleShadowMap(i, vec2(u, v) + sampleLocations[j]);
 
 			float linearDepthFromSM = depthMapValue.x + bias;
 			float linearDepthFromViewer = distanceToLight;

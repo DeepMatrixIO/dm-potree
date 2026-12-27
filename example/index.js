@@ -3,6 +3,7 @@
 
 // import {Potree, PScene, Viewer} from '../dist/potree_module.js';//as index is changed name to potree_module
 import {Potree, PScene, Viewer} from '../src/potree_module.js';//live ES module source for Vite dev
+import './example_ui.js';
 
 
 let initialized = false;

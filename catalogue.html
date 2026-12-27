@@ -264,13 +264,25 @@
 				card.className = 'card' + (item.featured ? ' featured' : '');
 				card.href = item.url;
 
+				const fileKey = item.url.split('/').pop();
+				let isPassed = false;
+				try {
+					const saved = JSON.parse(localStorage.getItem(`potree_example_status:${decodeURIComponent(fileKey)}`) || '{}');
+					isPassed = Boolean(saved.passed);
+				} catch {}
+
 				const thumbHtml = item.thumb
 					? `<img src="${item.thumb}" alt="${item.label}" loading="lazy">`
 					: `<span class="thumb-placeholder">${item.featured ? '🧪' : '☁️'}</span>`;
 
+				const passedBadge = isPassed
+					? `<span style="position:absolute;top:8px;left:8px;font-size:10px;font-weight:700;padding:2px 7px;border-radius:999px;background:rgba(16,185,129,0.25);color:#34d399;border:1px solid rgba(16,185,129,0.45);">✓ Passed</span>`
+					: '';
+
 				card.innerHTML = `
 					<div class="thumb">
 						${thumbHtml}
+						${passedBadge}
 						<span class="cat-tag">${item.category}</span>
 					</div>
 					<div class="card-body">

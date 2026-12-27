@@ -1,5 +1,4 @@
 #version 300 es
-//...loaded
 precision mediump float;
 precision mediump int;
 
@@ -13,10 +12,17 @@ uniform mat4 viewMatrix;
 
 uniform float uScreenWidth;
 uniform float uScreenHeight;
+uniform float fov;
 uniform float near;
 uniform float far;
+uniform bool uUseOrthographicCamera;
+uniform float uOrthoWidth;
 
+uniform float size;
+uniform float minSize;
+uniform float maxSize;
 uniform float uSpacing;
+uniform float uOctreeSpacing;
 uniform float uOctreeSize;
 uniform float uLevel;
 uniform float uVNStart;
@@ -26,18 +32,12 @@ uniform sampler2D visibleNodes;
 out float vLinearDepth;
 out vec3 vColor;
 
+vec3 vViewPosition;
+float vRadius;
+
 #define PI 3.141592653589793
 
-// ---------------------
-// OCTREE
-// ---------------------
-
 #if defined(adaptive_point_size)
-/**
- * number of 1-bits up to inclusive index position
- * number is treated as if it were an integer in the range 0-255
- *
- */
 float numberOfOnes(float number, float index)
 {
 	float tmp = mod(number, pow(2.0, index + 1.0));
@@ -53,44 +53,33 @@ float numberOfOnes(float number, float index)
 	return numOnes;
 }
 
-/**
- * checks whether the bit at index is 1
- * number is treated as if it were an integer in the range 0-255
- *
- */
 bool isBitSet(float number, float index)
 {
 	return mod(floor(number / pow(2.0, index)), 2.0) != 0.0;
 }
 
-/**
- * find the LOD at the point position
- */
 float getLOD()
 {
-
 	vec3 offset = vec3(0.0, 0.0, 0.0);
 	float iOffset = uVNStart;
 	float depth = uLevel;
 	for (float i = 0.0; i <= 30.0; i++)
 	{
-		float nodeSizeAtLevel = uOctreeSize / pow(2.0, i + uLevel + 0.0);
+		float nodeSizeAtLevel = uOctreeSize / pow(2.0, i + uLevel);
 
 		vec3 index3d = (position - offset) / nodeSizeAtLevel;
 		index3d = floor(index3d + 0.5);
 		float index = 4.0 * index3d.x + 2.0 * index3d.y + index3d.z;
 
-		vec4 value = texture2D(visibleNodes, vec2(iOffset / 2048.0, 0.0));
+		vec4 value = texture(visibleNodes, vec2(iOffset / 2048.0, 0.0));
 		float mask = value.r * 255.0;
 		if (isBitSet(mask, index))
 		{
-			// there are more visible child nodes at this position
 			iOffset = iOffset + value.g * 255.0 * 256.0 + value.b * 255.0 + numberOfOnes(mask, index - 1.0);
 			depth++;
 		}
 		else
 		{
-			// no more visible child nodes at this position
 			return depth;
 		}
 
@@ -100,6 +89,10 @@ float getLOD()
 	return depth;
 }
 
+float getPointSizeAttenuation()
+{
+	return pow(2.0, getLOD());
+}
 #endif
 
 float getPointSize()
@@ -145,9 +138,11 @@ float getPointSize()
 
 void main()
 {
-
 	vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
+	vViewPosition = mvPosition.xyz;
+	gl_Position = projectionMatrix * mvPosition;
 	vLinearDepth = gl_Position.w;
+	vColor = color;
 
 	float pointSize = getPointSize();
 	gl_PointSize = pointSize;
