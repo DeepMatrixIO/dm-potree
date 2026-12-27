@@ -98,8 +98,17 @@ export class Annotation extends EventDispatcher {
 			let elButton = document.createElement('img');
 			elButton.src = action.icon;
 			elButton.className = 'annotation-action-icon';
+			if (action.tooltip) {
+				elButton.title = action.tooltip;
+			}
+			if (typeof action.icon === 'string' && action.icon.endsWith('.svg')) {
+				elButton.style.filter = 'invert(1)';
+			}
 			this.elTitlebar.appendChild(elButton);
-			elButton.addEventListener('click', () => action.onclick({annotation: this}));
+			elButton.addEventListener('click', (event) => {
+				event.stopPropagation();
+				action.onclick({annotation: this});
+			});
 		}
 
 		this.elDescriptionClose.addEventListener('mouseenter', e => this.elDescriptionClose.style.opacity = '1');

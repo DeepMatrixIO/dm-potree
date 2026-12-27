@@ -1247,9 +1247,7 @@ export class Viewer extends EventDispatcher {
 	enableAnnotations() {
 		try {
 			this.scene.annotations.traverse(annotation => {
-				// annotation.domElement.css('pointer-events', 'auto');
-
-				// return annotation.visible;
+				annotation.domElement.style.pointerEvents = 'auto';
 			});
 		} catch (e) {
 			console.error('Error enabling annotations', e);
