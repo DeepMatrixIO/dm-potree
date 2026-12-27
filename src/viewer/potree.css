@@ -114,7 +114,24 @@
 	left: 50%; 
 	transform: translateX(-50%); 
 	text-align: center;
-	z-index:	1000;
+	z-index: 10002;
+	max-width: min(640px, calc(100vw - 380px));
+	font-family: system-ui, -apple-system, sans-serif;
+	font-size: 12px;
+	line-height: 1.45;
+	pointer-events: none;
+}
+
+#potree_description:not(:empty){
+	background: rgba(17, 24, 39, 0.88);
+	color: #f3f4f6;
+	font-weight: 400;
+	text-shadow: none;
+	padding: 8px 14px;
+	border-radius: 8px;
+	border: 1px solid rgba(255, 255, 255, 0.16);
+	backdrop-filter: blur(8px);
+	box-shadow: 0 4px 16px rgba(0, 0, 0, 0.45);
 }
 
 .potree_sidebar_brand{

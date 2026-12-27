@@ -504,17 +504,17 @@ export class CameraAnimation extends EventDispatcher {
 
 			let tNow = performance.now();
 			let elapsed = (tNow - tStart) / 1000;
-			let t = elapsed / duration;
+			let rawT = elapsed / duration;
+			let t = Math.min(rawT, 1);
 
 			this.set(t);
 
 			const frame = this.at(t);
 
-			viewer.scene.view.position.copy(frame.position);
-			viewer.scene.view.lookAt(frame.target);
+			this.viewer.scene.view.position.copy(frame.position);
+			this.viewer.scene.view.lookAt(frame.target);
 
-
-			if (t > 1) {
+			if (rawT >= 1) {
 				this.setVisible(originalyVisible);
 
 				this.viewer.removeEventListener("update", onUpdate);
