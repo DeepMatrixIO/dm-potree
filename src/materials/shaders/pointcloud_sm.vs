@@ -1,6 +1,6 @@
 #version 300 es
-precision mediump float;
-precision mediump int;
+precision highp float;
+precision highp int;
 
 in vec3 position;
 in vec3 color;

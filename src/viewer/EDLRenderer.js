@@ -154,9 +154,10 @@ export class EDLRenderer{
 
 		const {viewer} = this;
 
-		const doShadows = lights.length > 0 && !(lights[0].disableShadowUpdates);
+		const doShadows = lights.length > 0 && (!(lights[0].disableShadowUpdates) || lights[0]._shadowDirty);
 		if(doShadows){
 			let light = lights[0];
+			light._shadowDirty = false;
 
 			this.shadowMap.setLight(light);
 

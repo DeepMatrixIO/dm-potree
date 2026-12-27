@@ -346,6 +346,8 @@ uniform float uExtraOffset;
 uniform vec3 uShadowColor;
 uniform vec3 uLightColor;
 uniform int uShadowMode; // bitmask: 1 = cast shadow, 2 = cast light, 3 = both, 0 = off
+uniform float uShadowSoftness; // 0 = crisp 1-tap, >0 = 9-tap PCF texel radius
+uniform float uShadowBiasScale; // depth bias multiplier on point radius
 
 uniform sampler2D visibleNodes;
 uniform sampler2D gradient;
@@ -2683,38 +2685,44 @@ void main() {
 		float u = nc.x * 0.5f + 0.5f;
 		float v = nc.y * 0.5f + 0.5f;
 
-		vec2 sampleStep = vec2(1.0f / (2.0f * 1024.0f), 1.0f / (2.0f * 1024.0f)) * 1.5f;
-		vec2 sampleLocations[9];
-		sampleLocations[0] = vec2(0.0f, 0.0f);
-		sampleLocations[1] = sampleStep;
-		sampleLocations[2] = -sampleStep;
-		sampleLocations[3] = vec2(sampleStep.x, -sampleStep.y);
-		sampleLocations[4] = vec2(-sampleStep.x, sampleStep.y);
+		float bias = vRadius * max(uShadowBiasScale, 0.0f);
+		float visibility = 0.0f;
 
-		sampleLocations[5] = vec2(0.0f, sampleStep.y);
-		sampleLocations[6] = vec2(0.0f, -sampleStep.y);
-		sampleLocations[7] = vec2(sampleStep.x, 0.0f);
-		sampleLocations[8] = vec2(-sampleStep.x, 0.0f);
+		if(uShadowSoftness <= 0.001f) {
+			vec4 depthMapValue = sampleShadowMap(i, vec2(u, v));
+			visibility = (depthMapValue.x + bias > distanceToLight) ? 1.0f : 0.0f;
+		} else {
+			vec2 sampleStep = vec2(1.0f / (2.0f * 1024.0f), 1.0f / (2.0f * 1024.0f)) * uShadowSoftness;
+			vec2 sampleLocations[9];
+			sampleLocations[0] = vec2(0.0f, 0.0f);
+			sampleLocations[1] = sampleStep;
+			sampleLocations[2] = -sampleStep;
+			sampleLocations[3] = vec2(sampleStep.x, -sampleStep.y);
+			sampleLocations[4] = vec2(-sampleStep.x, sampleStep.y);
 
-		float visibleSamples = 0.0f;
-		float numSamples = 0.0f;
+			sampleLocations[5] = vec2(0.0f, sampleStep.y);
+			sampleLocations[6] = vec2(0.0f, -sampleStep.y);
+			sampleLocations[7] = vec2(sampleStep.x, 0.0f);
+			sampleLocations[8] = vec2(-sampleStep.x, 0.0f);
 
-		float bias = vRadius * 2.0f;
+			float visibleSamples = 0.0f;
+			float numSamples = 0.0f;
 
-		for(int j = 0; j < 9; j++) {
-			vec4 depthMapValue = sampleShadowMap(i, vec2(u, v) + sampleLocations[j]);
+			for(int j = 0; j < 9; j++) {
+				vec4 depthMapValue = sampleShadowMap(i, vec2(u, v) + sampleLocations[j]);
 
-			float linearDepthFromSM = depthMapValue.x + bias;
-			float linearDepthFromViewer = distanceToLight;
+				float linearDepthFromSM = depthMapValue.x + bias;
+				float linearDepthFromViewer = distanceToLight;
 
-			if(linearDepthFromSM > linearDepthFromViewer) {
-				visibleSamples += 1.0f;
+				if(linearDepthFromSM > linearDepthFromViewer) {
+					visibleSamples += 1.0f;
+				}
+
+				numSamples += 1.0f;
 			}
 
-			numSamples += 1.0f;
+			visibility = visibleSamples / numSamples;
 		}
-
-		float visibility = visibleSamples / numSamples;
 
 		bool castShadow = (uShadowMode & 1) != 0;
 		bool castLight = (uShadowMode & 2) != 0;

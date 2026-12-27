@@ -249,6 +249,8 @@ export class PointCloudMaterial extends RawShaderMaterial {
 			uShadowColor: {type: '3fv', value: [0, 0, 0]},
 			uLightColor: {type: '3fv', value: [1, 1, 1]},
 			uShadowMode: {type: 'i', value: 1}, // bitmask: 1 = cast shadow, 2 = cast light, 3 = both, 0 = off
+			uShadowSoftness: {type: 'f', value: 1.5}, // 0 = crisp 1-tap, >0 = 9-tap PCF texel radius
+			uShadowBiasScale: {type: 'f', value: 2.0}, // depth bias multiplier on point radius
 
 			uExtraScale: {type: 'f', value: 1},
 			uExtraOffset: {type: 'f', value: 0},

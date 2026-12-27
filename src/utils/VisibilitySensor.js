@@ -37,6 +37,9 @@ export class VisibilitySensor extends Object3D {
 	 * @param {string|number|Color} [options.occludedColor='#990000'] Color tint applied to occluded points.
 	 * @param {boolean} [options.showHelper=true] Show 3D wireframe frustum helper.
 	 * @param {string|number|Color} [options.helperColor=0xff0000] Wireframe helper color.
+	 * @param {boolean} [options.sharpShadows=false] Use NearestFilter + 1-tap crisp shadow sampling instead of 9-tap soft PCF.
+	 * @param {boolean} [options.freezeShadowMap=false] Freeze shadow map updates when viewer camera moves (auto-refreshes when sensor moves).
+	 * @param {number} [options.biasScale=2.0]    Depth bias multiplier on point radius (0..5).
 	 * @param {boolean} [options.enabled=true]    Enable/disable visibility simulation.
 	 */
 	constructor(options = {}) {
@@ -57,10 +60,16 @@ export class VisibilitySensor extends Object3D {
 		this._visibleColor = new Color(options.visibleColor ?? options.lightColor ?? '#ffe899');
 		this._occludedColor = new Color(options.occludedColor ?? options.shadowColor ?? '#990000');
 		this._showHelper = options.showHelper ?? true;
+		this._sharpShadows = Boolean(options.sharpShadows ?? false);
+		this._freezeShadowMap = Boolean(options.freezeShadowMap ?? false);
+		this._biasScale = Number(options.biasScale ?? 2.0);
 		this._enabled = options.enabled ?? true;
 
 		// Internal SpotLight discovered automatically by Potree's EDLRenderer shadow pass
 		this._light = new SpotLight();
+		this._light.sharpShadows = this._sharpShadows;
+		this._light.disableShadowUpdates = this._freezeShadowMap;
+		this._light._shadowDirty = true;
 		this._helper = new SpotLightHelper(this._light, new Color(options.helperColor ?? 0xff0000));
 		this._helper.visible = this._showHelper;
 
@@ -98,6 +107,9 @@ export class VisibilitySensor extends Object3D {
 	get visibleColor() { return `#${this._visibleColor.getHexString()}`; }
 	get occludedColor() { return `#${this._occludedColor.getHexString()}`; }
 	get showHelper() { return this._showHelper; }
+	get sharpShadows() { return this._sharpShadows; }
+	get freezeShadowMap() { return this._freezeShadowMap; }
+	get biasScale() { return this._biasScale; }
 	get enabled() { return this._enabled; }
 
 	/**
@@ -188,6 +200,7 @@ export class VisibilitySensor extends Object3D {
 		}
 		this._light.lookAt(t);
 		this._light.updateMatrixWorld();
+		this._light._shadowDirty = true;
 		this._helper.update();
 		return this;
 	}
@@ -232,6 +245,36 @@ export class VisibilitySensor extends Object3D {
 	setShowHelper(visible) {
 		this._showHelper = Boolean(visible);
 		this._helper.visible = this._showHelper;
+		return this;
+	}
+
+	setSharpShadows(sharp) {
+		this._sharpShadows = Boolean(sharp);
+		this._light.sharpShadows = this._sharpShadows;
+		this.applyShading();
+		return this;
+	}
+
+	setFreezeShadowMap(freeze) {
+		this._freezeShadowMap = Boolean(freeze);
+		this._light.disableShadowUpdates = this._freezeShadowMap;
+		if (!this._freezeShadowMap) {
+			this._light._shadowDirty = true;
+		}
+		return this;
+	}
+
+	setBiasScale(scale) {
+		this._biasScale = Math.max(0, Number(scale));
+		this.applyShading();
+		return this;
+	}
+
+	/**
+	 * Force a one-frame shadow map re-capture even when `freezeShadowMap` is enabled.
+	 */
+	refreshShadowMap() {
+		this._light._shadowDirty = true;
 		return this;
 	}
 
@@ -303,6 +346,20 @@ export class VisibilitySensor extends Object3D {
 		if (params.showHelper !== undefined) {
 			this._showHelper = Boolean(params.showHelper);
 			this._helper.visible = this._showHelper;
+		}
+		if (params.sharpShadows !== undefined) {
+			this._sharpShadows = Boolean(params.sharpShadows);
+			this._light.sharpShadows = this._sharpShadows;
+			shadeDirty = true;
+		}
+		if (params.freezeShadowMap !== undefined) {
+			this._freezeShadowMap = Boolean(params.freezeShadowMap);
+			this._light.disableShadowUpdates = this._freezeShadowMap;
+			if (!this._freezeShadowMap) this._light._shadowDirty = true;
+		}
+		if (params.biasScale !== undefined) {
+			this._biasScale = Math.max(0, Number(params.biasScale));
+			shadeDirty = true;
 		}
 		if (params.enabled !== undefined) {
 			this.setEnabled(params.enabled);
@@ -386,9 +443,13 @@ export class VisibilitySensor extends Object3D {
 			if (!u.uShadowMode) u.uShadowMode = { type: 'i', value: 1 };
 			if (!u.uLightColor) u.uLightColor = { type: '3fv', value: [1, 1, 1] };
 			if (!u.uShadowColor) u.uShadowColor = { type: '3fv', value: [0, 0, 0] };
+			if (!u.uShadowSoftness) u.uShadowSoftness = { type: 'f', value: 1.5 };
+			if (!u.uShadowBiasScale) u.uShadowBiasScale = { type: 'f', value: 2.0 };
 			u.uShadowMode.value = modeMask;
 			u.uLightColor.value = visibleRgb;
 			u.uShadowColor.value = occludedRgb;
+			u.uShadowSoftness.value = this._sharpShadows ? 0.0 : 1.5;
+			u.uShadowBiasScale.value = this._biasScale;
 		}
 		return this;
 	}
@@ -410,6 +471,9 @@ export class VisibilitySensor extends Object3D {
 			visibleColor: this.visibleColor,
 			occludedColor: this.occludedColor,
 			showHelper: this._showHelper,
+			sharpShadows: this._sharpShadows,
+			freezeShadowMap: this._freezeShadowMap,
+			biasScale: this._biasScale,
 		};
 	}
 
@@ -432,6 +496,7 @@ export class VisibilitySensor extends Object3D {
 		const target = this._light.position.clone().addScaledVector(dir, Math.max(this._range * 0.25, 25));
 		this._light.lookAt(target);
 		this._light.updateMatrixWorld();
+		this._light._shadowDirty = true;
 		this._helper.update();
 	}
 }

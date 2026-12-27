@@ -1107,6 +1107,12 @@ export class Renderer {
 				if (material.uniforms.uShadowMode) {
 					shader.setUniform1i("uShadowMode", material.uniforms.uShadowMode.value);
 				}
+				if (material.uniforms.uShadowSoftness) {
+					shader.setUniform1f("uShadowSoftness", material.uniforms.uShadowSoftness.value);
+				}
+				if (material.uniforms.uShadowBiasScale) {
+					shader.setUniform1f("uShadowBiasScale", material.uniforms.uShadowBiasScale.value);
+				}
 
 				let bindingStart = 5;
 				let bindingPoints = new Array(shadowMaps.length).fill(bindingStart).map((a, i) => (a + i));
@@ -1119,6 +1125,11 @@ export class Renderer {
 
 					gl.activeTexture(gl[`TEXTURE${bindingPoint}`]);
 					gl.bindTexture(gl.TEXTURE_2D, glTexture);
+
+					const useNearest = Boolean(shadowMap.sharpFiltering || shadowMap.light?.sharpShadows);
+					const texFilter = useNearest ? gl.NEAREST : gl.LINEAR;
+					gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, texFilter);
+					gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, texFilter);
 				}
 
 				{
