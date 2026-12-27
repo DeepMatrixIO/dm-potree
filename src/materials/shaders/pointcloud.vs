@@ -344,6 +344,8 @@ uniform float uExtraScale;
 uniform float uExtraOffset;
 
 uniform vec3 uShadowColor;
+uniform vec3 uLightColor;
+uniform int uShadowMode; // bitmask: 1 = cast shadow, 2 = cast light, 3 = both, 0 = off
 
 uniform sampler2D visibleNodes;
 uniform sampler2D gradient;
@@ -2714,11 +2716,18 @@ void main() {
 
 		float visibility = visibleSamples / numSamples;
 
+		bool castShadow = (uShadowMode & 1) != 0;
+		bool castLight = (uShadowMode & 2) != 0;
+
 		if(u < 0.0f || u > 1.0f || v < 0.0f || v > 1.0f || nc.x < -1.0f || nc.x > 1.0f || nc.y < -1.0f || nc.y > 1.0f || nc.z < -1.0f || nc.z > 1.0f) {
-			// vColor = vec3(0.0, 0.0, 0.2);
+			if(castShadow && castLight) {
+				// Both Shadow + Light enabled: outside spotlight cone is in shadow
+				vColor = vColor * uShadowColor;
+			}
 		} else {
-			// vColor = vec3(1.0, 1.0, 1.0) * visibility + vec3(1.0, 1.0, 1.0) * vec3(0.5, 0.0, 0.0) * (1.0 - visibility);
-			vColor = vColor * visibility + vColor * uShadowColor * (1.0f - visibility);
+			vec3 litColor = castLight ? uLightColor : vColor;
+			vec3 shadowedColor = castShadow ? (vColor * uShadowColor) : vColor;
+			vColor = mix(shadowedColor, litColor, visibility);
 		}
 	}
 

@@ -1863,7 +1863,9 @@ export class Viewer extends EventDispatcher {
 
 	toggleSidebar() {
 		try {
-			const sidebarArea = this.renderArea.querySelector('#potree_sidebar_container');
+			const sidebarArea = this.renderArea.querySelector('#potree_sidebar_container')
+				|| this.renderArea.parentElement?.querySelector('#potree_sidebar_container')
+				|| document.getElementById('potree_sidebar_container');
 			if (!sidebarArea) return;
 			this._sidebarOpen = !this._sidebarOpen;
 
@@ -1931,34 +1933,46 @@ export class Viewer extends EventDispatcher {
 		}
 
 		let viewer = this;
-		let sidebarContainer = this.renderArea.querySelector('#potree_sidebar_container');
+		let sidebarContainer = this.renderArea.querySelector('#potree_sidebar_container')
+			|| this.renderArea.parentElement?.querySelector('#potree_sidebar_container')
+			|| document.getElementById('potree_sidebar_container');
 		if (!sidebarContainer) {
 			sidebarContainer = document.createElement('div');
 			sidebarContainer.id = 'potree_sidebar_container';
 			this.renderArea.appendChild(sidebarContainer);
 		}
 
-		// Load sidebar.html using fetch instead of jQuery.load
-		// fetch(new URL(Potree.scriptPath + '/sidebar.html').href)
-		// let url=new URL( './potree/sidebar.html',import.meta.url);
-		let path = `./potree/sidebar.html`;
-		fetch(path)
-			.then(response => response.text())
+		// Resolve sidebar.html from /src/viewer/ in Vite dev, or /potree/ in built dist/
+		const sidebarCandidates = (Potree.scriptPath && Potree.scriptPath.endsWith('/src'))
+			? ['/src/viewer/sidebar.html', '/potree/sidebar.html', './potree/sidebar.html']
+			: ['/potree/sidebar.html', './potree/sidebar.html', '/src/viewer/sidebar.html'];
+
+		const fetchFirstOk = async (urls) => {
+			for (const url of urls) {
+				try {
+					const resp = await fetch(url);
+					if (resp.ok) return await resp.text();
+				} catch (_) {}
+			}
+			throw new Error(`Could not load sidebar.html from ${urls.join(', ')}`);
+		};
+
+		const iconBase = (Potree.resourcePath || '/resources').replace(/\/$/, '');
+
+		fetchFirstOk(sidebarCandidates)
 			.then(html => {
 				sidebarContainer.innerHTML = html;
 				this._sidebarOpen = true;
 				this.renderer.domElement.style.left = '300px';
 				//toggle button
 				let imgMenuToggle = document.createElement('img');
-				// imgMenuToggle.src = new URL(Potree.resourcePath + '/icons/menu_button.svg').href;
-				imgMenuToggle.src = '/icons/menu_button.svg';
+				imgMenuToggle.src = `${iconBase}/icons/menu_button.svg`;
 				imgMenuToggle.onclick = () => this.toggleSidebar();
 				imgMenuToggle.classList.add('potree_menu_toggle');
 
 				//map toggle
 				let imgMapToggle = document.createElement('img');
-				// imgMapToggle.src = new URL(Potree.resourcePath + '/icons/map_icon.png').href;
-				imgMapToggle.src = '/icons/map_icon.png'
+				imgMapToggle.src = `${iconBase}/icons/map_icon.png`;
 
 				imgMapToggle.style.display = 'none';
 				imgMapToggle.onclick = e => {this.toggleMap();};
@@ -2106,11 +2120,15 @@ export class Viewer extends EventDispatcher {
 		this._profileWindow = profileWindow;
 	}
 
-	loadProfileGUI(profileUrl = '/potree/profile.html') {
-		return fetch(new URL(profileUrl, window.location.origin).href)
+	loadProfileGUI(profileUrl) {
+		const defaultUrl = (Potree.scriptPath && Potree.scriptPath.endsWith('/src'))
+			? '/src/viewer/profile.html'
+			: '/potree/profile.html';
+		const targetUrl = profileUrl || defaultUrl;
+		return fetch(new URL(targetUrl, window.location.origin).href)
 			.then(response => {
 				if (!response.ok) {
-					throw new Error(`Failed to fetch ${profileUrl}: ${response.status} ${response.statusText}`);
+					throw new Error(`Failed to fetch ${targetUrl}: ${response.status} ${response.statusText}`);
 				}
 				return response.text();
 			})

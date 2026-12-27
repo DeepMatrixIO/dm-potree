@@ -247,6 +247,8 @@ export class PointCloudMaterial extends RawShaderMaterial {
 			clipTask: {type: 'i', value: 1},//global variable for all objects
 			clipMethod: {type: 'i', value: 1},//global variable for all objects
 			uShadowColor: {type: '3fv', value: [0, 0, 0]},
+			uLightColor: {type: '3fv', value: [1, 1, 1]},
+			uShadowMode: {type: 'i', value: 1}, // bitmask: 1 = cast shadow, 2 = cast light, 3 = both, 0 = off
 
 			uExtraScale: {type: 'f', value: 1},
 			uExtraOffset: {type: 'f', value: 0},

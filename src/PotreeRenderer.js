@@ -1101,6 +1101,12 @@ export class Renderer {
 				const lShadowMap = shader.uniformLocations["uShadowMap[0]"];
 
 				shader.setUniform3f("uShadowColor", material.uniforms.uShadowColor.value);
+				if (material.uniforms.uLightColor) {
+					shader.setUniform3f("uLightColor", material.uniforms.uLightColor.value);
+				}
+				if (material.uniforms.uShadowMode) {
+					shader.setUniform1i("uShadowMode", material.uniforms.uShadowMode.value);
+				}
 
 				let bindingStart = 5;
 				let bindingPoints = new Array(shadowMaps.length).fill(bindingStart).map((a, i) => (a + i));

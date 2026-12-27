@@ -73,6 +73,7 @@ export {extractZAtXY, extractZBatchAtXY, extractZAtXYPoints, extractZHistogramAt
 export {ProfileFakeOctree} from "./viewer/profile.js";
 export {ScreenBoxSelectTool} from "./utils/ScreenBoxSelectTool.js";
 export {SpotLightHelper} from "./utils/SpotLightHelper.js";
+export {VisibilitySensor} from "./utils/VisibilitySensor.js";
 export {TransformationTool} from "./utils/TransformationTool.js";
 export {Volume, BoxVolume, SphereVolume} from "./utils/Volume.js";
 export {TetrahedralBoxVolume, TetrahedralVolume} from "./utils/TetrahedralBoxVolume.js";
