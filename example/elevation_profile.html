@@ -3,76 +3,193 @@
 
 <head>
 	<meta charset="utf-8">
-	<meta name="description" content="">
+	<meta name="description" content="Potree Elevation Profile Example">
 	<meta name="author" content="">
 	<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
-	<title>Potree Viewer</title>
+	<title>Potree Viewer - Elevation Profile</title>
 
 	<link rel="stylesheet" type="text/css" href="../src/viewer/potree.css">
 </head>
 
 <body>
-	<a href="/catalogue.html" style="position: fixed; top: 10px; left: 10px; z-index: 10000; background: rgba(17, 24, 39, 0.88); color: #38bdf8; padding: 6px 14px; border-radius: 6px; text-decoration: none; font-family: system-ui, -apple-system, sans-serif; font-size: 12px; font-weight: 600; border: 1px solid rgba(255, 255, 255, 0.2); backdrop-filter: blur(8px); box-shadow: 0 4px 12px rgba(0,0,0,0.5); transition: background 0.2s;" onmouseover="this.style.background='rgba(31, 41, 55, 0.95)'" onmouseout="this.style.background='rgba(17, 24, 39, 0.88)'">← Examples Index</a>
+	<a href="/catalogue.html"
+		style="position: fixed; top: 10px; left: 10px; z-index: 10000; background: rgba(17, 24, 39, 0.88); color: #38bdf8; padding: 6px 14px; border-radius: 6px; text-decoration: none; font-family: system-ui, -apple-system, sans-serif; font-size: 12px; font-weight: 600; border: 1px solid rgba(255, 255, 255, 0.2); backdrop-filter: blur(8px); box-shadow: 0 4px 12px rgba(0,0,0,0.5); transition: background 0.2s;"
+		onmouseover="this.style.background='rgba(31, 41, 55, 0.95)'"
+		onmouseout="this.style.background='rgba(17, 24, 39, 0.88)'">← Examples Index</a>
 
 	<script src="../libs/d3/d3.js"></script>
 
-	<!-- INCLUDE ADDITIONAL DEPENDENCIES HERE -->
-	<!-- INCLUDE SETTINGS HERE -->
-
-	<div class="potree_container" style="position: absolute; width: 100%; height: 100%; left: 0px; top: 0px; ">
+	<div class="potree_container" style="position: absolute; width: 100%; height: 100%; left: 0px; top: 0px;">
 		<div id="potree_render_area" style="background-image: url('../resources/images/background.jpg');">
+			<div id="profile_controls" style="position: fixed; top: 64px; left: 50%; transform: translateX(-50%); z-index: 10020; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 8px 14px; background: rgba(17, 24, 39, 0.92); border: 1px solid rgba(255,255,255,0.16); border-radius: 10px; color: #f3f4f6; font-family: system-ui, -apple-system, sans-serif; font-size: 11px; backdrop-filter: blur(10px); box-shadow: 0 6px 20px rgba(0,0,0,0.55); max-width: calc(100vw - 360px);">
+				<span style="color: #94a3b8; font-weight: 600;">Profile:</span>
+				<select id="profile_select" style="background: #0f172a; color: #f8fafc; border: 1px solid rgba(255,255,255,0.18); border-radius: 6px; padding: 4px 8px; font-size: 11px; min-width: 150px;"></select>
+				<button id="btn_show_profile" style="background: #0284c7; color: #fff; border: none; border-radius: 6px; padding: 5px 10px; font-weight: 600; cursor: pointer;">📊 Show 2D</button>
+				<button id="btn_draw_profile" style="background: #0f766e; color: #fff; border: none; border-radius: 6px; padding: 5px 10px; font-weight: 600; cursor: pointer;">➕ Draw Profile</button>
+				<button id="btn_remove_profile" title="Remove selected profile" style="background: rgba(153, 27, 27, 0.85); color: #fff; border: 1px solid rgba(248,113,113,0.45); border-radius: 6px; padding: 5px 8px; font-weight: 600; cursor: pointer;">🗑</button>
+				<label style="display: inline-flex; align-items: center; gap: 6px;">
+					Width
+					<input type="range" id="profile_width" min="2" max="40" step="1" value="12" style="width: 76px; accent-color: #38bdf8;">
+					<span id="profile_width_val" style="min-width: 30px; color: #38bdf8; font-family: monospace;">12m</span>
+				</label>
+			</div>
 		</div>
-		<div id="potree_sidebar_container"> </div>
+		<div id="potree_sidebar_container"></div>
 	</div>
 
 	<script type="module">
-		import './potree_bridge.js';
+		import Potree, {Viewer, THREE} from './potree_bridge.js';
 
-		import * as THREE from "three";
-
-		window.viewer = new Potree.Viewer(document.getElementById("potree_render_area"));
+		window.viewer = new Viewer(document.getElementById("potree_render_area"));
 
 		viewer.setEDLEnabled(true);
 		viewer.setFOV(60);
-		viewer.setPointBudget(1_000_000);
+		viewer.setPointBudget(2_000_000);
 		viewer.loadSettingsFromURL();
 
-		viewer.setDescription("Point cloud courtesy of <a target='_blank' href='https://www.sigeom.ch/'>sigeom sa</a>");
+		viewer.setDescription("Elevation profile cross-section across the Vegetation ROW pointcloud. Drag markers in 3D or draw a new profile to inspect the 2D elevation graph.");
 
-		viewer.loadGUI().then(() => {
+		let activeProfile = null;
+		let guiReady = false;
 
-			console.log("gui loaded task");
+		const profileSelect = document.getElementById("profile_select");
+		const widthInput = document.getElementById("profile_width");
+		const widthVal = document.getElementById("profile_width_val");
 
-			viewer.setLanguage('en');
-			viewer.toggleSidebar();
+		const syncWidthSlider = (profile) => {
+			if (!profile) return;
+			const w = Math.round(profile.width || 12);
+			widthInput.value = String(w);
+			widthVal.textContent = `${w}m`;
+		};
+
+		const openProfileWindow = (profile = activeProfile) => {
+			if (!guiReady || !profile) return;
 			viewer.profileWindow.show();
-			viewer.profileWindowController.setProfile(viewer.scene.profiles[0]);
+			viewer.profileWindowController.setProfile(profile);
+		};
+
+		const selectProfile = (profile, show2D = true) => {
+			activeProfile = profile || null;
+			const idx = viewer.scene.profiles.indexOf(activeProfile);
+			if (idx >= 0) profileSelect.value = String(idx);
+			if (activeProfile) {
+				syncWidthSlider(activeProfile);
+				if (show2D) openProfileWindow(activeProfile);
+			}
+		};
+
+		const refreshProfileList = () => {
+			const profiles = viewer.scene.profiles;
+			profileSelect.innerHTML = "";
+			profiles.forEach((p, idx) => {
+				const opt = document.createElement("option");
+				opt.value = String(idx);
+				opt.textContent = p.name || `Profile ${idx + 1}`;
+				profileSelect.appendChild(opt);
+			});
+			if (activeProfile && profiles.includes(activeProfile)) {
+				profileSelect.value = String(profiles.indexOf(activeProfile));
+			} else if (profiles.length > 0) {
+				selectProfile(profiles[profiles.length - 1], false);
+			} else {
+				activeProfile = null;
+			}
+		};
+
+		viewer.scene.addEventListener("profile_added", (e) => {
+			if (e.profile && (!e.profile.name || e.profile.name === "Profile")) {
+				e.profile.name = `Profile ${viewer.scene.profiles.length}`;
+			}
+			activeProfile = e.profile || viewer.scene.profiles[viewer.scene.profiles.length - 1];
+			refreshProfileList();
+			syncWidthSlider(activeProfile);
 		});
 
-		{ // PROFILE
-			let profile = new Potree.Profile();
-			profile.name = "Elevation Profile";
-			profile.setWidth(6)
-			profile.addMarker(new THREE.Vector3(589997.02, 231327.75, 755.73));
-			profile.addMarker(new THREE.Vector3(589579.65, 231323.51, 775.78));
-			profile.addMarker(new THREE.Vector3(589500.87, 231356.23, 782.91));
+		viewer.scene.addEventListener("profile_removed", () => {
+			refreshProfileList();
+		});
 
-			viewer.scene.addProfile(profile);
-		}
+		viewer.loadGUI().then(() => {
+			viewer.setLanguage('en');
+			guiReady = true;
+			openProfileWindow();
+		});
 
-		// POINTCLOUD
-		Potree.loadPointCloud("../pointclouds/vol_total/cloud.js", "sigeom.sa", function (e) {
-			let scene = viewer.scene;
-			scene.addPointCloud(e.pointcloud);
+		// POINTCLOUD (Vegetation ROW dataset)
+		Potree.loadPointCloud("../pointclouds/vegetation_zone_ROW_75_20_1_64930dd1.las_converted/metadata.json", "Vegetation", (e) => {
+			const scene = viewer.scene;
+			const pc = e.pointcloud;
+			scene.addPointCloud(pc);
 
-			let material = e.pointcloud.material;
+			const material = pc.material;
 			material.size = 1;
 			material.pointSizeType = Potree.PointSizeType.ADAPTIVE;
 
-			scene.view.position.set(589974.341, 231698.397, 986.146);
-			scene.view.lookAt(new THREE.Vector3(589851.587, 231428.213, 715.634));
+			// Compute actual point bounds from position attribute (fallback to world bbox)
+			pc.updateMatrixWorld(true);
+			const bbox = pc.getBoundingBoxWorld();
+			const posAttr = pc.pcoGeometry?.pointAttributes?.attributes?.find(a => a.name === "position");
+			const min = Array.isArray(posAttr?.range?.[0])
+				? new THREE.Vector3(...posAttr.range[0])
+				: bbox.min.clone();
+			const max = Array.isArray(posAttr?.range?.[1])
+				? new THREE.Vector3(...posAttr.range[1])
+				: bbox.max.clone();
+			const center = min.clone().add(max).multiplyScalar(0.5);
+			const size = max.clone().sub(min);
+			const maxDim = Math.max(size.x, size.y, size.z, 1);
+
+			// Create 3-point elevation profile slicing across the vegetation corridor
+			const profile = new Potree.Profile();
+			profile.name = "Vegetation Elevation Profile";
+			profile.setWidth(parseFloat(document.getElementById("profile_width").value));
+			profile.addMarker(new THREE.Vector3(min.x + size.x * 0.12, min.y + size.y * 0.42, center.z));
+			profile.addMarker(new THREE.Vector3(min.x + size.x * 0.50, min.y + size.y * 0.55, center.z));
+			profile.addMarker(new THREE.Vector3(min.x + size.x * 0.88, min.y + size.y * 0.48, center.z));
+
+			scene.addProfile(profile);
+			activeProfile = profile;
+			openProfileWindow();
+
+			// Frame the pointcloud and profile cleanly
+			scene.view.setView(
+				[center.x - maxDim * 0.50, center.y - maxDim * 0.65, max.z + maxDim * 0.45],
+				[center.x, center.y, center.z]
+			);
 		});
 
+		profileSelect.addEventListener("change", () => {
+			const idx = parseInt(profileSelect.value, 10);
+			const selected = viewer.scene.profiles[idx];
+			if (selected) selectProfile(selected, true);
+		});
+
+		document.getElementById("btn_show_profile").addEventListener("click", () => {
+			if (!activeProfile && viewer.scene.profiles.length > 0) {
+				activeProfile = viewer.scene.profiles[viewer.scene.profiles.length - 1];
+			}
+			openProfileWindow(activeProfile);
+		});
+
+		document.getElementById("btn_draw_profile").addEventListener("click", () => {
+			const profile = viewer.profileTool.startInsertion();
+			profile.name = `Profile ${viewer.scene.profiles.length}`;
+			profile.setWidth(parseFloat(widthInput.value));
+			activeProfile = profile;
+			refreshProfileList();
+		});
+
+		document.getElementById("btn_remove_profile").addEventListener("click", () => {
+			if (!activeProfile) return;
+			viewer.scene.removeProfile(activeProfile);
+		});
+
+		widthInput.addEventListener("input", () => {
+			const w = parseFloat(widthInput.value);
+			widthVal.textContent = `${w}m`;
+			if (activeProfile) activeProfile.setWidth(w);
+		});
 	</script>
 
 </body>

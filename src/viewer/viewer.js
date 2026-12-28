@@ -1869,14 +1869,13 @@ export class Viewer extends EventDispatcher {
 
 			if (this._sidebarOpen) {
 				sidebarArea.style.display = '';
-				if (this.renderer && this.renderer.domElement) {
-					this.renderer.domElement.style.left = '300px';
-				}
+				this.renderArea.style.left = '300px';
 			} else {
 				sidebarArea.style.display = 'none';
-				if (this.renderer && this.renderer.domElement) {
-					this.renderer.domElement.style.left = '0px';
-				}
+				this.renderArea.style.left = '0px';
+			}
+			if (this.renderer && this.renderer.domElement) {
+				this.renderer.domElement.style.left = '0px';
 			}
 		} catch (e) {
 			console.error("Error toggling sidebar viewer.toggleSidebar", e);
@@ -1960,8 +1959,12 @@ export class Viewer extends EventDispatcher {
 		fetchFirstOk(sidebarCandidates)
 			.then(html => {
 				sidebarContainer.innerHTML = html;
-				this._sidebarOpen = true;
-				this.renderer.domElement.style.left = '300px';
+				this._sidebarOpen = false;
+				sidebarContainer.style.display = 'none';
+				this.renderArea.style.left = '0px';
+				if (this.renderer && this.renderer.domElement) {
+					this.renderer.domElement.style.left = '0px';
+				}
 				//toggle button
 				let imgMenuToggle = document.createElement('img');
 				imgMenuToggle.src = `${iconBase}/icons/menu_button.svg`;

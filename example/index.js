@@ -101,7 +101,7 @@ function init() {
 	viewer.loadGUI(() => {//no more jquery pls
 		viewer.setLanguage('en');
 		// $("#menu_scene").next().show();
-		viewer.toggleSidebar();
+		// viewer.toggleSidebar();
 
 		// Add floating test suite switch link at bottom of sidebar
 		const sidebar = document.getElementById('potree_sidebar_container');

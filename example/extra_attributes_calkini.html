@@ -3,79 +3,134 @@
 
 <head>
 	<meta charset="utf-8">
-	<meta name="description" content="">
+	<meta name="description" content="Potree Calkini Extra Attributes Example">
 	<meta name="author" content="">
 	<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
-	<title>Potree Viewer</title>
+	<title>Potree Viewer - Extra Attributes (Calkini)</title>
 
 	<link rel="stylesheet" type="text/css" href="../src/viewer/potree.css">
 </head>
 
 <body>
-	<a href="/catalogue.html" style="position: fixed; top: 10px; left: 10px; z-index: 10000; background: rgba(17, 24, 39, 0.88); color: #38bdf8; padding: 6px 14px; border-radius: 6px; text-decoration: none; font-family: system-ui, -apple-system, sans-serif; font-size: 12px; font-weight: 600; border: 1px solid rgba(255, 255, 255, 0.2); backdrop-filter: blur(8px); box-shadow: 0 4px 12px rgba(0,0,0,0.5); transition: background 0.2s;" onmouseover="this.style.background='rgba(31, 41, 55, 0.95)'" onmouseout="this.style.background='rgba(17, 24, 39, 0.88)'">← Examples Index</a>
+	<a href="/catalogue.html"
+		style="position: fixed; top: 10px; left: 10px; z-index: 10000; background: rgba(17, 24, 39, 0.88); color: #38bdf8; padding: 6px 14px; border-radius: 6px; text-decoration: none; font-family: system-ui, -apple-system, sans-serif; font-size: 12px; font-weight: 600; border: 1px solid rgba(255, 255, 255, 0.2); backdrop-filter: blur(8px); box-shadow: 0 4px 12px rgba(0,0,0,0.5); transition: background 0.2s;"
+		onmouseover="this.style.background='rgba(31, 41, 55, 0.95)'"
+		onmouseout="this.style.background='rgba(17, 24, 39, 0.88)'">← Examples Index</a>
 
-	<!-- INCLUDE ADDITIONAL DEPENDENCIES HERE -->
-	<script src="./persistedFilters/stateLoader.js"></script><!-- use loadState('./persistedFilters/state1.json') -->
+	<script src="./persistedFilters/stateLoader.js"></script>
 
-	<!-- INCLUDE SETTINGS HERE -->
-
-	<div class="potree_container" style="position: absolute; width: 100%; height: 100%; left: 0px; top: 0px; ">
+	<div class="potree_container" style="position: absolute; width: 100%; height: 100%; left: 0px; top: 0px;">
 		<div id="potree_render_area" style="background-image: url('../resources/images/background.jpg');">
+			<div id="attr_controls" style="position: absolute; bottom: 16px; left: 50%; transform: translateX(-50%); z-index: 10000; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 8px 14px; background: rgba(17, 24, 39, 0.92); border: 1px solid rgba(255,255,255,0.16); border-radius: 10px; color: #f3f4f6; font-family: system-ui, -apple-system, sans-serif; font-size: 11px; backdrop-filter: blur(10px); box-shadow: 0 6px 20px rgba(0,0,0,0.55); max-width: calc(100vw - 32px);">
+				<span style="color: #94a3b8; font-weight: 600;">Attribute:</span>
+				<select id="attr_select" style="background: #0f172a; color: #f8fafc; border: 1px solid rgba(255,255,255,0.18); border-radius: 6px; padding: 4px 8px; font-size: 11px; min-width: 170px;"></select>
+				<span id="attr_range_info" style="color: #38bdf8; font-family: monospace;"></span>
+			</div>
 		</div>
-		<div id="potree_sidebar_container"> </div>
+		<div id="potree_sidebar_container"></div>
 	</div>
 
 	<script type="module">
-		import './potree_bridge.js';
+		import Potree, {Viewer, THREE} from './potree_bridge.js';
 
-		import * as THREE from "three";
-
-		window.viewer = new Potree.Viewer(document.getElementById("potree_render_area"));
+		window.viewer = new Viewer(document.getElementById("potree_render_area"));
 
 		viewer.setEDLEnabled(true);
 		viewer.setFOV(60);
-		viewer.setPointBudget(1_000_000);
+		viewer.setPointBudget(2_000_000);
 		viewer.loadSettingsFromURL();
 		viewer.setBackground("skybox");
 
 		viewer.loadGUI(() => {
 			viewer.setLanguage('en');
-			viewer.toggleSidebar();
 		});
 
-		viewer.setDescription(`
-		This example shows various ways to use annotations.
-		They can be used to bookmark and describe locations,
-		move the camera to a predefined point of view on click,
-		and to provide programmable buttons at specific locations.
-		`);
+		viewer.setDescription("Calkini DEM dataset with classification and custom extra attributes (<b>k8</b>, <b>class1</b>, <b>class2_rand</b>, <b>seg_cluster_id</b>). Use the selector below to switch attributes.");
 
-		let sceneSG = new Potree.Scene();
+		const attrSelect = document.getElementById("attr_select");
+		const rangeInfo = document.getElementById("attr_range_info");
 
-		viewer.setScene(sceneSG);
+		let activePointcloud = null;
+		let actualZRange = [0, 100];
 
-		// Sorvilier point cloud in scene 1
-		//Potree.loadPointCloud("inegi_point_cloud_cov_40cm.las_converted/metadata.json", "inegi", function (e) {
+		const applyAttribute = (attrName) => {
+			if (!activePointcloud) return;
+			const material = activePointcloud.material;
+			material.setCustomDefine("custom_range", 0);
+			material.activeAttributeName = attrName;
 
-		//Potree.loadPointCloud("../pointclouds/vegetation_zone_ROW_75_20_1_64930dd1.las_converted/metadata.json", "inegi", function (e) {
-		Potree.loadPointCloud("../pointclouds/calkini_dem_k8_r1_r2_class1_segmented_1751888546983_segmented_1751977953588_segmented_1751978171236_ebff23d6.las_converted/metadata.json", "calkini", function (e) {
-			sceneSG.addPointCloud(e.pointcloud);
-			//sceneSG.view.position.set(590030, 231767, 1007);
-			viewer.zoomTo(e.pointcloud)
+			if (attrName === "elevation") {
+				material.elevationRange = [...actualZRange];
+				rangeInfo.textContent = `[${actualZRange[0].toFixed(2)}, ${actualZRange[1].toFixed(2)}]`;
+				return;
+			}
 
-			e.pointcloud.material.activeAttributeName = "classification";
+			const attr = activePointcloud.pcoGeometry?.pointAttributes?.attributes?.find(a => a.name === attrName);
+			if (attr && Array.isArray(attr.range) && attr.range.length === 2 && typeof attr.range[0] === "number") {
+				material.setRange(attrName, [attr.range[0], attr.range[1]]);
+				rangeInfo.textContent = `[${attr.range[0]}, ${attr.range[1]}]`;
+			} else {
+				rangeInfo.textContent = "";
+			}
+		};
 
-			//material.size = 1;
-			//material.pointSizeType = Potree.PointSizeType.ADAPTIVE;
+		attrSelect.addEventListener("change", () => {
+			applyAttribute(attrSelect.value);
+		});
 
-			// let clip= new PolygonClipVolume(viewer.getCamera());
-			// viewer.scene.addClipVolume(clip);
-			//viewer.scene.polygonClipVolumes[0].markers.map(marker => [marker.position.x,marker.position.y,marker.position.z]).toString()
+		Potree.loadPointCloud("../pointclouds/calkini_dem_k8_r1_r2_class1_segmented_1751888546983_segmented_1751977953588_segmented_1751978171236_ebff23d6.las_converted/metadata.json", "calkini", (e) => {
+			const pc = e.pointcloud;
+			activePointcloud = pc;
+			viewer.scene.addPointCloud(pc);
 
-		}
+			const material = pc.material;
+			material.size = 1;
+			material.pointSizeType = Potree.PointSizeType.ADAPTIVE;
 
-		);
+			// Compute actual point bounds from position attribute
+			pc.updateMatrixWorld(true);
+			const bbox = pc.getBoundingBoxWorld();
+			const posAttr = pc.pcoGeometry?.pointAttributes?.attributes?.find(a => a.name === "position");
+			const min = Array.isArray(posAttr?.range?.[0])
+				? new THREE.Vector3(...posAttr.range[0])
+				: bbox.min.clone();
+			const max = Array.isArray(posAttr?.range?.[1])
+				? new THREE.Vector3(...posAttr.range[1])
+				: bbox.max.clone();
+			actualZRange = [min.z, max.z];
 
+			const center = min.clone().add(max).multiplyScalar(0.5);
+			const size = max.clone().sub(min);
+			const maxDim = Math.max(size.x, size.y, size.z, 1);
+
+			viewer.scene.view.setView(
+				[center.x - maxDim * 0.55, center.y - maxDim * 0.65, max.z + maxDim * 0.50],
+				[center.x, center.y, center.z]
+			);
+
+			// Populate selector dynamically with classification, dataset extra attributes, and standard modes
+			const attrs = pc.pcoGeometry?.pointAttributes?.attributes || [];
+			const orderedNames = [];
+			const addName = (n) => { if (n && !orderedNames.includes(n)) orderedNames.push(n); };
+
+			addName("classification");
+			addName("elevation");
+			for (const a of attrs) {
+				if (a.name !== "position") addName(a.name);
+			}
+			addName("level of detail");
+			addName("indices");
+
+			attrSelect.innerHTML = "";
+			for (const name of orderedNames) {
+				const opt = document.createElement("option");
+				opt.value = name;
+				opt.textContent = name;
+				attrSelect.appendChild(opt);
+			}
+			attrSelect.value = "classification";
+			applyAttribute("classification");
+		});
 	</script>
 
 </body>
