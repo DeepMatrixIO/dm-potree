@@ -409,7 +409,9 @@ export class PointCloudMaterial extends RawShaderMaterial {
 		if (value !== undefined && value !== null) {
 			if (this.customDefines.get(key) !== value) {
 				this.customDefines.set(key, value);
-				//this.updateShaderSource();
+				if (this.uniforms && this.uniforms.uOpacity) {
+					this.updateShaderSource();
+				}
 			}
 		} else {
 			this.removeCustomDefine(key);
@@ -421,7 +423,9 @@ export class PointCloudMaterial extends RawShaderMaterial {
 	}
 
 	removeCustomDefine(key) {
-		this.customDefines.delete(key);
+		if (this.customDefines.delete(key) && this.uniforms && this.uniforms.uOpacity) {
+			this.updateShaderSource();
+		}
 	}
 
 

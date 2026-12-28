@@ -758,28 +758,27 @@ vec3 getElevation() {
 	// return cElevation;
 #endif
 
-	// vec3 iso = vec3(0.0, 0.0, 0.0);
-	// override the color at a given heights and tolerance
-#if defined(draw_isolines) && draw_isolines > 0
-	//	cElevation=isolinesRendering(cElevation).xyz;//considers only z position
-	// vec4 worldPosition = modelMatrix * vec4(position, 1.0);
-	float ppos = world.z;
-	// vec3 color=vec3(0.0, 0.0, 0.0);
-	bool none = true;
-	if(abs(mod(ppos, isoValues[1])) < isoValues[2]) {
-		cElevation = vec3(isoColorB[0], isoColorB[1], isoColorB[2]);
-		// color = vec3(0.0, 1.0, 0.0);
-		// none=false;
-	}
-	if(abs(mod(ppos, isoValues[0])) < isoValues[2]) {
-		// color = vec3(1.0, 0.0, 0.0);
-		cElevation = vec3(isoColorA[0], isoColorA[1], isoColorA[2]);
-	}
-
-#endif
-
 	float w = (world.z - elevationRange.x) / (elevationRange.y - elevationRange.x);//value is scaled to range
 	vec3 cElevation = texture(gradient, vec2(w, 1.0f - w)).rgb;
+
+	// override the color at a given heights and tolerance
+#if defined(draw_isolines) && draw_isolines > 0
+	float ppos = world.z;
+	float isoTol = isoValues[2];
+	if(isoValues[1] > 0.0f) {
+		float dSec = mod(ppos, isoValues[1]);
+		if(min(dSec, isoValues[1] - dSec) < isoTol) {
+			cElevation = vec3(isoColorB[0], isoColorB[1], isoColorB[2]);
+		}
+	}
+	if(isoValues[0] > 0.0f) {
+		float dMain = mod(ppos, isoValues[0]);
+		if(min(dMain, isoValues[0] - dMain) < isoTol) {
+			cElevation = vec3(isoColorA[0], isoColorA[1], isoColorA[2]);
+		}
+	}
+#endif
+
 	return cElevation;
 }
 

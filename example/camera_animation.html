@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+	<meta charset="utf-8">
+	<meta name="description" content="Potree Keyframe Camera Animation Example">
+	<meta name="author" content="">
+	<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+	<title>Potree Viewer - Camera Animation</title>
+
+	<link rel="stylesheet" type="text/css" href="../src/viewer/potree.css">
+</head>
+
+<body>
+	<a href="/catalogue.html"
+		style="position: fixed; top: 10px; left: 10px; z-index: 10000; background: rgba(17, 24, 39, 0.88); color: #38bdf8; padding: 6px 14px; border-radius: 6px; text-decoration: none; font-family: system-ui, -apple-system, sans-serif; font-size: 12px; font-weight: 600; border: 1px solid rgba(255, 255, 255, 0.2); backdrop-filter: blur(8px); box-shadow: 0 4px 12px rgba(0,0,0,0.5); transition: background 0.2s;"
+		onmouseover="this.style.background='rgba(31, 41, 55, 0.95)'"
+		onmouseout="this.style.background='rgba(17, 24, 39, 0.88)'">← Examples Index</a>
+
+	<div class="potree_container" style="position: absolute; width: 100%; height: 100%; left: 0px; top: 0px;">
+		<div id="potree_render_area" style="background-image: url('../resources/images/background.jpg');">
+			<div id="cam_anim_controls" style="position: absolute; bottom: 16px; left: 50%; transform: translateX(-50%); z-index: 10000; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 8px 14px; background: rgba(17, 24, 39, 0.92); border: 1px solid rgba(255,255,255,0.16); border-radius: 10px; color: #f3f4f6; font-family: system-ui, -apple-system, sans-serif; font-size: 11px; backdrop-filter: blur(10px); box-shadow: 0 6px 20px rgba(0,0,0,0.55); max-width: calc(100vw - 32px);">
+				<button id="btn_play_anim" style="background: #0284c7; color: #fff; border: none; border-radius: 6px; padding: 5px 12px; font-weight: 600; cursor: pointer;">▶ Play</button>
+				<label style="display: inline-flex; align-items: center; gap: 6px;">
+					Time
+					<input type="range" id="sld_time" min="0" max="1" step="0.005" value="0" style="width: 120px; accent-color: #38bdf8;">
+					<span id="lbl_time" style="min-width: 34px; color: #38bdf8; font-family: monospace;">0.00</span>
+				</label>
+				<label style="display: inline-flex; align-items: center; gap: 6px;">
+					Duration
+					<input type="range" id="sld_duration" min="2" max="20" step="1" value="8" style="width: 72px; accent-color: #f59e0b;">
+					<span id="lbl_duration" style="min-width: 24px; color: #f59e0b; font-family: monospace;">8s</span>
+				</label>
+				<button id="btn_add_kf" title="Add a new keyframe from the current camera view" style="background: #0f766e; color: #fff; border: none; border-radius: 6px; padding: 5px 10px; font-weight: 600; cursor: pointer;">➕ Add Keyframe</button>
+				<button id="btn_toggle_path" style="background: rgba(51, 65, 85, 0.85); color: #e2e8f0; border: 1px solid rgba(255,255,255,0.18); border-radius: 6px; padding: 5px 10px; font-weight: 600; cursor: pointer;">👁 Path: ON</button>
+			</div>
+		</div>
+		<div id="potree_sidebar_container"></div>
+	</div>
+
+	<script type="module">
+		import Potree, {Viewer, THREE} from './potree_bridge.js';
+
+		window.viewer = new Viewer(document.getElementById("potree_render_area"));
+
+		viewer.setEDLEnabled(true);
+		viewer.setFOV(60);
+		viewer.setPointBudget(3_000_000);
+		viewer.loadSettingsFromURL();
+		viewer.setDescription("");
+
+		viewer.loadGUI(() => {
+			viewer.setLanguage('en');
+			const sceneSection = document.getElementById("menu_scene")?.nextElementSibling;
+			if (sceneSection) sceneSection.style.display = "block";
+			viewer.toggleSidebar();
+		});
+
+		const btnPlay = document.getElementById("btn_play_anim");
+		const sldTime = document.getElementById("sld_time");
+		const lblTime = document.getElementById("lbl_time");
+		const sldDuration = document.getElementById("sld_duration");
+		const lblDuration = document.getElementById("lbl_duration");
+		const btnAddKf = document.getElementById("btn_add_kf");
+		const btnTogglePath = document.getElementById("btn_toggle_path");
+
+		let animation = null;
+
+		Potree.loadPointCloud("../pointclouds/vegetation_zone_ROW_75_20_1_64930dd1.las_converted/metadata.json", "Vegetation", (e) => {
+			const scene = viewer.scene;
+			const pointcloud = e.pointcloud;
+
+			const material = pointcloud.material;
+			material.size = 1;
+			material.pointSizeType = Potree.PointSizeType.ADAPTIVE;
+			material.shape = Potree.PointShape.SQUARE;
+
+			scene.addPointCloud(pointcloud);
+
+			// Compute tight world bounds (actual points, not cubic octree root)
+			pointcloud.updateMatrixWorld(true);
+			const tightLocal = pointcloud.pcoGeometry?.tightBoundingBox;
+			const bbox = tightLocal
+				? tightLocal.clone().applyMatrix4(pointcloud.matrixWorld)
+				: pointcloud.getBoundingBoxWorld();
+			const center = bbox.getCenter(new THREE.Vector3());
+			const size = bbox.getSize(new THREE.Vector3());
+			const maxDim = Math.max(size.x, size.y, size.z, 1);
+
+			// Overview camera showing the pointcloud + keyframe spline
+			scene.view.setView(
+				[center.x - maxDim * 0.65, center.y - maxDim * 0.75, bbox.max.z + maxDim * 0.55],
+				[center.x, center.y, center.z]
+			);
+
+			// Create keyframe CameraAnimation around the pointcloud's tight bounds
+			animation = new Potree.CameraAnimation(viewer);
+			animation.setDuration(parseFloat(sldDuration.value));
+			window.cameraAnimation = animation;
+
+			const rx = Math.max(size.x * 0.48, 25);
+			const ry = Math.max(size.y * 0.85, 25);
+			const hLow = bbox.max.z + Math.max(size.z * 0.35, 15);
+			const hHigh = bbox.max.z + Math.max(size.z * 0.9, 35);
+
+			const keyframes = [
+				{
+					pos: [center.x - rx, center.y - ry, hHigh],
+					target: [center.x - size.x * 0.15, center.y, center.z],
+				},
+				{
+					pos: [center.x - rx * 0.25, center.y - ry * 0.95, hLow],
+					target: [center.x, center.y, center.z],
+				},
+				{
+					pos: [center.x + rx * 0.85, center.y - ry * 0.5, hHigh],
+					target: [center.x + size.x * 0.15, center.y, center.z],
+				},
+				{
+					pos: [center.x + rx * 0.65, center.y + ry * 0.9, hLow],
+					target: [center.x, center.y, center.z],
+				},
+			];
+
+			for (const kf of keyframes) {
+				const cp = animation.createControlPoint();
+				cp.position.set(...kf.pos);
+				cp.target.set(...kf.target);
+			}
+
+			viewer.scene.addCameraAnimation(animation);
+		});
+
+		btnPlay.addEventListener("click", () => {
+			if (!animation) return;
+			animation.play();
+		});
+
+		sldTime.addEventListener("input", () => {
+			if (!animation) return;
+			const t = parseFloat(sldTime.value);
+			lblTime.textContent = t.toFixed(2);
+			animation.set(t);
+			const frame = animation.at(t);
+			viewer.scene.view.position.copy(frame.position);
+			viewer.scene.view.lookAt(frame.target);
+		});
+
+		sldDuration.addEventListener("input", () => {
+			const sec = parseFloat(sldDuration.value);
+			lblDuration.textContent = `${sec}s`;
+			if (animation) animation.setDuration(sec);
+		});
+
+		btnAddKf.addEventListener("click", () => {
+			if (!animation) return;
+			const cp = animation.createControlPoint();
+			cp.position.copy(viewer.scene.view.position);
+			cp.target.copy(viewer.scene.view.getPivot());
+		});
+
+		btnTogglePath.addEventListener("click", () => {
+			if (!animation) return;
+			const next = !animation.visible;
+			animation.setVisible(next);
+			btnTogglePath.textContent = next ? "👁 Path: ON" : "👁 Path: OFF";
+		});
+	</script>
+</body>
+</html>

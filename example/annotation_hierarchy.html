@@ -1,0 +1,374 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+	<meta charset="utf-8">
+	<meta name="description" content="">
+	<meta name="author" content="">
+	<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+	<title>Potree Viewer</title>
+
+	<link rel="stylesheet" type="text/css" href="../src/viewer/potree.css">
+	<link rel="stylesheet" type="text/css" href="../libs/Cesium/Widgets/CesiumWidget/CesiumWidget.css">
+</head>
+
+<body>
+	<a href="/catalogue.html"
+		style="position: fixed; top: 10px; left: 10px; z-index: 10000; background: rgba(17, 24, 39, 0.88); color: #38bdf8; padding: 6px 14px; border-radius: 6px; text-decoration: none; font-family: system-ui, -apple-system, sans-serif; font-size: 12px; font-weight: 600; border: 1px solid rgba(255, 255, 255, 0.2); backdrop-filter: blur(8px); box-shadow: 0 4px 12px rgba(0,0,0,0.5); transition: background 0.2s;"
+		onmouseover="this.style.background='rgba(31, 41, 55, 0.95)'"
+		onmouseout="this.style.background='rgba(17, 24, 39, 0.88)'">← Examples Index</a>
+
+	<script src="../libs/Cesium/Cesium.js"></script>
+
+	<!-- INCLUDE ADDITIONAL DEPENDENCIES HERE -->
+	<!-- INCLUDE SETTINGS HERE -->
+
+	<div class="potree_container" style="position: absolute; width: 100%; height: 100%; left: 0px; top: 0px; ">
+		<div id="potree_render_area" style="background-image: url('../resources/images/background.jpg');">
+			<div id="cesiumContainer" style="position: absolute; width: 100%; height: 100%; background-color:green">
+			</div>
+		</div>
+		<div id="potree_sidebar_container"> </div>
+	</div>
+
+	<script type="module">
+		import './potree_bridge.js';
+
+		import * as THREE from "three";
+
+		window.cesiumViewer = new Cesium.Viewer('cesiumContainer', {
+			useDefaultRenderLoop: false,
+			animation: false,
+			baseLayerPicker: false,
+			fullscreenButton: false,
+			geocoder: false,
+			homeButton: false,
+			infoBox: false,
+			sceneModePicker: false,
+			selectionIndicator: false,
+			timeline: false,
+			navigationHelpButton: false,
+			imageryProvider: Cesium.createOpenStreetMapImageryProvider({url: 'https://a.tile.openstreetmap.org/'}),
+			terrainShadows: Cesium.ShadowMode.DISABLED,
+		});
+
+		let cp = new Cesium.Cartesian3(4303414.154026048, 552161.235598733, 4660771.704035539);
+		cesiumViewer.camera.setView({
+			destination: cp,
+			orientation: {
+				heading: 10,
+				pitch: -Cesium.Math.PI_OVER_TWO * 0.5,
+				roll: 0.0
+			}
+		});
+
+		window.potreeViewer = new Potree.Viewer(document.getElementById("potree_render_area"), {
+			useDefaultRenderLoop: false
+		});
+		window.viewer = potreeViewer;
+
+		potreeViewer.setEDLEnabled(true);
+		potreeViewer.setFOV(60);
+		potreeViewer.setPointBudget(3_000_000);
+		potreeViewer.setBackground("gradient");
+
+		potreeViewer.setDescription("");
+
+		potreeViewer.loadGUI(() => {
+			potreeViewer.setLanguage('en');
+			["menu_appearance", "menu_tools", "menu_scene"].forEach(id => {
+				const next = document.getElementById(id)?.nextElementSibling;
+				if (next) next.style.display = "block";
+			});
+			potreeViewer.toggleSidebar();
+		});
+
+		// Vegetation pointcloud
+		Potree.loadPointCloud("../pointclouds/vegetation_zone_ROW_75_20_1_64930dd1.las_converted/metadata.json", "Vegetation", function (e) {
+			let pointcloud = e.pointcloud;
+			let scene = potreeViewer.scene;
+			let material = pointcloud.material;
+
+			scene.addPointCloud(pointcloud);
+
+			material.size = 1;
+			material.pointSizeType = Potree.PointSizeType.ADAPTIVE;
+
+			// Compute tight world bounds (actual points, not cubic octree root)
+			pointcloud.updateMatrixWorld(true);
+			const tightLocal = pointcloud.pcoGeometry?.tightBoundingBox;
+			const bbox = tightLocal
+				? tightLocal.clone().applyMatrix4(pointcloud.matrixWorld)
+				: pointcloud.getBoundingBoxWorld();
+			const center = bbox.getCenter(new THREE.Vector3());
+			const size = bbox.getSize(new THREE.Vector3());
+			const maxDim = Math.max(size.x, size.y, size.z, 1);
+
+			// Set initial camera view looking directly at the pointcloud
+			const overviewPos = [
+				center.x - maxDim * 0.55,
+				center.y - maxDim * 0.65,
+				bbox.max.z + maxDim * 0.45,
+			];
+			const overviewTarget = [center.x, center.y, center.z];
+			potreeViewer.scene.view.setView(overviewPos, overviewTarget);
+
+			// Only sync Cesium if pointcloud has a valid projection and proj4 is available
+			let pointcloudProjection = e.pointcloud.projection;
+			if (pointcloudProjection && typeof proj4 !== "undefined") {
+				let mapProjection = proj4.defs("WGS84");
+				window.toMap = proj4(pointcloudProjection, mapProjection);
+				window.toScene = proj4(mapProjection, pointcloudProjection);
+				potreeViewer.setBackground(null);
+			} else {
+				const cesiumEl = document.getElementById("cesiumContainer");
+				if (cesiumEl) cesiumEl.style.display = "none";
+			}
+
+			// Helper: place a point at normalized (nx, ny, nz) in [0..1] inside the tight bounding box
+			const ptAt = (nx, ny, nz) => [
+				bbox.min.x + size.x * nx,
+				bbox.min.y + size.y * ny,
+				bbox.min.z + size.z * nz,
+			];
+			const camNear = (p, dx, dy, dz) => [p[0] + dx, p[1] + dy, p[2] + dz];
+
+			// Reusable annotation action factories
+			const setColorMode = (attrName, pointSize = 1, adaptive = true) => {
+				material.activeAttributeName = attrName;
+				material.pointSizeType = adaptive ? Potree.PointSizeType.ADAPTIVE : Potree.PointSizeType.FIXED;
+				material.size = pointSize;
+			};
+
+			const actionRGB = {
+				icon: `${Potree.resourcePath}/icons/rgb.png`,
+				tooltip: "Switch to RGB colors",
+				onclick: () => {
+					setColorMode("rgba", 1, true);
+					potreeViewer.setClipTask(Potree.ClipTask.HIGHLIGHT);
+				},
+			};
+
+			const actionElevation = {
+				icon: `${Potree.resourcePath}/icons/rgb_elevation.png`,
+				tooltip: "Switch to Elevation colors",
+				onclick: () => setColorMode("elevation", 1, true),
+			};
+
+			const actionClassification = {
+				icon: `${Potree.resourcePath}/icons/profile.svg`,
+				tooltip: "Switch to Classification colors",
+				onclick: () => setColorMode("classification", 2, true),
+			};
+
+			const actionFocus = {
+				icon: `${Potree.resourcePath}/icons/focus.svg`,
+				tooltip: "Focus camera here",
+				onclick: ({annotation}) => annotation.moveHere(potreeViewer.scene.getActiveCamera()),
+			};
+
+			{ // HIERARCHICAL ANNOTATIONS mapped onto the pointcloud with clickable actions
+				let aRoot = potreeViewer.scene.annotations;
+
+				let aZone = new Potree.Annotation({
+					title: "Vegetation Zone (Overview)",
+					description: "Root annotation for the full vegetation corridor. Click the icons to switch color modes or jump to a top-down view.",
+					position: [center.x, center.y, bbox.max.z + 5],
+					cameraPosition: overviewPos,
+					cameraTarget: overviewTarget,
+					actions: [
+						actionRGB,
+						actionElevation,
+						actionClassification,
+						{
+							icon: `${Potree.resourcePath}/icons/top.svg`,
+							tooltip: "Top-down overview",
+							onclick: () => potreeViewer.scene.view.setView(
+								[center.x, center.y, bbox.max.z + maxDim * 1.15],
+								[center.x, center.y, center.z]
+							),
+						},
+					],
+				});
+				aRoot.add(aZone);
+
+				const pWest = ptAt(0.18, 0.50, 0.55);
+				let aWest = new Potree.Annotation({
+					title: "West Sector",
+					description: "Western section of the right-of-way corridor.",
+					position: pWest,
+					cameraPosition: camNear(pWest, -size.x * 0.22, -size.y * 0.45, size.z * 0.8),
+					cameraTarget: pWest,
+					actions: [actionFocus, actionElevation, actionRGB],
+				});
+				aZone.add(aWest);
+
+				const pCenter = ptAt(0.50, 0.50, 0.60);
+				let aCenter = new Potree.Annotation({
+					title: "Center Canopy",
+					description: "Central canopy zone with 3 nested sub-annotations. Zoom in to expand child annotations.",
+					position: pCenter,
+					cameraPosition: camNear(pCenter, -size.x * 0.15, -size.y * 0.55, size.z * 0.9),
+					cameraTarget: pCenter,
+					actions: [actionFocus, actionClassification, actionRGB],
+				});
+				aZone.add(aCenter);
+
+				const pSub1 = ptAt(0.45, 0.62, 0.72);
+				let aSub1 = new Potree.Annotation({
+					title: "Tall Canopy Cluster",
+					description: "High vegetation cluster above corridor center.",
+					position: pSub1,
+					cameraPosition: camNear(pSub1, -size.x * 0.08, -size.y * 0.25, size.z * 0.45),
+					cameraTarget: pSub1,
+					actions: [actionFocus, actionElevation, actionRGB],
+				});
+				aCenter.add(aSub1);
+
+				const pSub2 = ptAt(0.54, 0.44, 0.35);
+				let aSub2 = new Potree.Annotation({
+					title: "ROW Corridor Floor",
+					description: "Lower ground / cleared corridor floor.",
+					position: pSub2,
+					cameraPosition: camNear(pSub2, -size.x * 0.08, -size.y * 0.28, size.z * 0.45),
+					cameraTarget: pSub2,
+					actions: [actionFocus, actionClassification, actionRGB],
+				});
+				aCenter.add(aSub2);
+
+				const pSub3 = ptAt(0.60, 0.58, 0.62);
+				let aSub3 = new Potree.Annotation({
+					title: "Edge Vegetation",
+					description: "Vegetation encroachment near corridor boundary.",
+					position: pSub3,
+					cameraPosition: camNear(pSub3, -size.x * 0.08, -size.y * 0.25, size.z * 0.45),
+					cameraTarget: pSub3,
+					actions: [actionFocus, actionElevation, actionRGB],
+				});
+				aCenter.add(aSub3);
+
+				const pEast = ptAt(0.82, 0.52, 0.55);
+				let aEast = new Potree.Annotation({
+					title: "East Sector",
+					description: "Eastern section of the right-of-way corridor.",
+					position: pEast,
+					cameraPosition: camNear(pEast, size.x * 0.22, -size.y * 0.45, size.z * 0.8),
+					cameraTarget: pEast,
+					actions: [actionFocus, actionElevation, actionRGB],
+				});
+				aZone.add(aEast);
+			}
+
+			{ // TREE RETURNS POI - ANNOTATION & CLIPPING VOLUME
+				let aRoot = scene.annotations;
+
+				const pTrees = ptAt(0.35, 0.50, 0.55);
+
+				let volume = new Potree.BoxVolume();
+				volume.position.set(pTrees[0], pTrees[1], center.z);
+				volume.scale.set(size.x * 0.22, size.y * 0.45, size.z * 0.9);
+				volume.clip = true;
+				volume.initialized = true;
+				volume.visible = false;
+				volume.name = "Trees";
+				scene.addVolume(volume);
+
+				let aTreeReturns = new Potree.Annotation({
+					title: "Tree Returns",
+					description: "Click the icons to isolate the Trees clip volume by Return Number, toggle the clip box, or reset to RGB.",
+					position: pTrees,
+					cameraPosition: camNear(pTrees, -size.x * 0.14, -size.y * 0.40, size.z * 0.65),
+					cameraTarget: pTrees,
+					actions: [
+						{
+							icon: `${Potree.resourcePath}/icons/return_number.svg`,
+							tooltip: "Isolate clip box & show Return Number",
+							onclick: () => {
+								setColorMode("return_number", 4, false);
+								potreeViewer.setClipTask(Potree.ClipTask.SHOW_INSIDE);
+							},
+						},
+						{
+							icon: `${Potree.resourcePath}/icons/clip_volume.svg`,
+							tooltip: "Toggle Trees clip volume box",
+							onclick: () => {
+								volume.visible = !volume.visible;
+							},
+						},
+						actionRGB,
+					],
+				});
+				aRoot.add(aTreeReturns);
+			}
+
+		});
+
+		function loop(timestamp) {
+			requestAnimationFrame(loop);
+
+			potreeViewer.update(potreeViewer.clock.getDelta(), timestamp);
+
+			potreeViewer.render();
+
+			if (window.toMap !== undefined) {
+
+				{
+					let camera = potreeViewer.scene.getActiveCamera();
+
+					let pPos = new THREE.Vector3(0, 0, 0).applyMatrix4(camera.matrixWorld);
+					let pRight = new THREE.Vector3(600, 0, 0).applyMatrix4(camera.matrixWorld);
+					let pUp = new THREE.Vector3(0, 600, 0).applyMatrix4(camera.matrixWorld);
+					let pTarget = potreeViewer.scene.view.getPivot();
+
+					let toCes = (pos) => {
+						let xy = [pos.x, pos.y];
+						let height = pos.z;
+						let deg = toMap.forward(xy);
+						let cPos = Cesium.Cartesian3.fromDegrees(...deg, height);
+
+						return cPos;
+					};
+
+					let cPos = toCes(pPos);
+					let cUpTarget = toCes(pUp);
+					let cTarget = toCes(pTarget);
+
+					let cDir = Cesium.Cartesian3.subtract(cTarget, cPos, new Cesium.Cartesian3());
+					let cUp = Cesium.Cartesian3.subtract(cUpTarget, cPos, new Cesium.Cartesian3());
+
+					cDir = Cesium.Cartesian3.normalize(cDir, new Cesium.Cartesian3());
+					cUp = Cesium.Cartesian3.normalize(cUp, new Cesium.Cartesian3());
+
+					cesiumViewer.camera.setView({
+						destination: cPos,
+						orientation: {
+							direction: cDir,
+							up: cUp
+						}
+					});
+
+				}
+
+				let aspect = potreeViewer.scene.getActiveCamera().aspect;
+				if (aspect < 1) {
+					let fovy = Math.PI * (potreeViewer.scene.getActiveCamera().fov / 180);
+					cesiumViewer.camera.frustum.fov = fovy;
+				} else {
+					let fovy = Math.PI * (potreeViewer.scene.getActiveCamera().fov / 180);
+					let fovx = Math.atan(Math.tan(0.5 * fovy) * aspect) * 2
+					cesiumViewer.camera.frustum.fov = fovx;
+				}
+
+			}
+
+			cesiumViewer.render();
+		}
+
+		requestAnimationFrame(loop);
+
+	</script>
+
+
+</body>
+
+</html>

@@ -14,6 +14,7 @@ examples/index.html
 /resources/icons/index.html
 /examples/page.html
 /examples/page.html
+/examples/persisted*
 
 
 libs
@@ -49,13 +50,17 @@ libs
 .vscode/settings.json
 .prettierrc
 .settings.json
-/examples/persisted*
+
 /pointclouds/*
-/example/data/*
+
+
 # //need to create a custom rule for workers
 /example/workers*
 /example/loader
 /example/potree*
+/example/data/*
+/example/test/*
+/example/testing
 
 /trash/
 /dist/potree_module_index.js
@@ -64,7 +69,7 @@ libs
 /build/*
 
 
-/example/*
+
 
 # threejs comes from node_modules
 /libs/three.js/

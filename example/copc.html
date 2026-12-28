@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+	<meta charset="utf-8">
+	<meta name="description" content="Potree COPC (.copc.laz) Streaming Example">
+	<meta name="author" content="">
+	<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+	<title>Potree Viewer - COPC</title>
+
+	<link rel="stylesheet" type="text/css" href="../src/viewer/potree.css">
+</head>
+
+<body>
+	<a href="/catalogue.html"
+		style="position: fixed; top: 10px; left: 10px; z-index: 10000; background: rgba(17, 24, 39, 0.88); color: #38bdf8; padding: 6px 14px; border-radius: 6px; text-decoration: none; font-family: system-ui, -apple-system, sans-serif; font-size: 12px; font-weight: 600; border: 1px solid rgba(255, 255, 255, 0.2); backdrop-filter: blur(8px); box-shadow: 0 4px 12px rgba(0,0,0,0.5); transition: background 0.2s;"
+		onmouseover="this.style.background='rgba(31, 41, 55, 0.95)'"
+		onmouseout="this.style.background='rgba(17, 24, 39, 0.88)'">← Examples Index</a>
+
+	<script src="../libs/copc/index.js"></script>
+
+	<div class="potree_container" style="position: absolute; width: 100%; height: 100%; left: 0px; top: 0px;">
+		<div id="potree_render_area" style="background-image: url('../resources/images/background.jpg');">
+			<div id="copc_controls" style="position: absolute; bottom: 16px; left: 50%; transform: translateX(-50%); z-index: 10000; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 8px 14px; background: rgba(17, 24, 39, 0.92); border: 1px solid rgba(255,255,255,0.16); border-radius: 10px; color: #f3f4f6; font-family: system-ui, -apple-system, sans-serif; font-size: 11px; backdrop-filter: blur(10px); box-shadow: 0 6px 20px rgba(0,0,0,0.55); max-width: calc(100vw - 32px);">
+				<span style="color: #94a3b8; font-weight: 600;">COPC Dataset:</span>
+				<select id="copc_select" style="background: #0f172a; color: #f8fafc; border: 1px solid rgba(255,255,255,0.18); border-radius: 6px; padding: 4px 8px; font-size: 11px;">
+					<option value="../pointclouds/inegi_point_cloud_cov_40cm.las_converted/inegi_point_cloud_cov_40cm.copc.laz">INEGI 40cm (.copc.laz)</option>
+					<option value="../pointclouds/lion_takanawa.copc.laz">Lion Takanawa (.copc.laz)</option>
+					<option value="../pointclouds/dense_cloud_crop2_out_a6ac0ecb.copc.laz">Dense Cloud Crop (.copc.laz)</option>
+					<option value="../pointclouds/calkini_dem_k8_r1_r2_class1_segmented_1751888546983_segmented_1751977953588_segmented_1751978171236_ebff23d6.copc.laz">Calkini DEM (.copc.laz)</option>
+				</select>
+				<button id="btn_load_copc" style="background: #0284c7; color: #fff; border: none; border-radius: 6px; padding: 5px 10px; font-weight: 600; cursor: pointer;">Load</button>
+				<span style="width: 1px; height: 20px; background: rgba(255,255,255,0.14);"></span>
+				<span style="color: #94a3b8; font-weight: 600;">Display:</span>
+				<select id="copc_attr_select" style="background: #0f172a; color: #f8fafc; border: 1px solid rgba(255,255,255,0.18); border-radius: 6px; padding: 4px 8px; font-size: 11px;">
+					<option value="rgba">RGB</option>
+					<option value="elevation">Elevation</option>
+					<option value="classification">Classification</option>
+					<option value="intensity">Intensity</option>
+					<option value="return number">Return Number</option>
+					<option value="number of returns">Number of Returns</option>
+					<option value="source id">Source ID</option>
+					<option value="gps-time">GPS Time</option>
+					<option value="level of detail">Level of Detail</option>
+					<option value="indices">Indices</option>
+				</select>
+			</div>
+		</div>
+		<div id="potree_sidebar_container"></div>
+	</div>
+
+	<script type="module">
+		import Potree, {Viewer, THREE} from './potree_bridge.js';
+
+		window.viewer = new Viewer(document.getElementById("potree_render_area"));
+
+		viewer.setEDLEnabled(true);
+		viewer.setFOV(60);
+		viewer.setPointBudget(2_000_000);
+		viewer.loadSettingsFromURL();
+		viewer.setDescription("Streaming Cloud-Optimized Point Cloud (<b>.copc.laz</b>) directly via HTTP range requests.");
+
+		viewer.loadGUI(() => {
+			viewer.setLanguage('en');
+			viewer.toggleSidebar();
+		});
+
+		const params = new URLSearchParams(window.location.search);
+		const r = params.get('r');
+		const c = params.get('c');
+
+		const selectEl = document.getElementById("copc_select");
+		const attrSelectEl = document.getElementById("copc_attr_select");
+		if (c) attrSelectEl.value = c;
+
+		let initialPath = selectEl.value;
+		let initialName = selectEl.options[selectEl.selectedIndex].text;
+
+		if (r) {
+			initialName = r;
+			initialPath = r.startsWith('http') ? r : `../pointclouds/${r}`;
+		}
+
+		const applyDisplayAttribute = (attrName) => {
+			for (const pc of viewer.scene.pointclouds) {
+				if (pc.material) {
+					pc.material.activeAttributeName = attrName;
+				}
+			}
+		};
+
+		attrSelectEl.addEventListener("change", () => {
+			applyDisplayAttribute(attrSelectEl.value);
+		});
+
+		const loadCopc = (url, label) => {
+			// Clear previous pointclouds if switching datasets
+			if (viewer.scene.pointclouds.length > 0) {
+				const newScene = new Potree.Scene();
+				viewer.setScene(newScene);
+			}
+
+			Potree.loadPointCloud(url, label, (e) => {
+				const pc = e.pointcloud;
+				viewer.scene.addPointCloud(pc);
+
+				const material = pc.material;
+				material.size = 1;
+				material.pointSizeType = Potree.PointSizeType.ADAPTIVE;
+				material.activeAttributeName = attrSelectEl.value || "rgba";
+
+				pc.updateMatrixWorld(true);
+				const tightLocal = pc.pcoGeometry?.tightBoundingBox;
+				const bbox = tightLocal
+					? tightLocal.clone().applyMatrix4(pc.matrixWorld)
+					: pc.getBoundingBoxWorld();
+				const center = bbox.getCenter(new THREE.Vector3());
+				const size = bbox.getSize(new THREE.Vector3());
+				const maxDim = Math.max(size.x, size.y, size.z, 1);
+
+				viewer.scene.view.setView(
+					[center.x - maxDim * 0.65, center.y - maxDim * 0.75, bbox.max.z + maxDim * 0.55],
+					[center.x, center.y, center.z]
+				);
+			});
+		};
+
+		document.getElementById("btn_load_copc").addEventListener("click", () => {
+			const opt = selectEl.options[selectEl.selectedIndex];
+			loadCopc(selectEl.value, opt.text);
+		});
+
+		loadCopc(initialPath, initialName);
+	</script>
+</body>
+
+</html>

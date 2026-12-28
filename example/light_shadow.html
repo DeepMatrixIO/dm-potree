@@ -1,0 +1,491 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+	<meta charset="utf-8">
+	<meta name="description" content="Potree Interactive SpotLight Shadow & Light Casting Example">
+	<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+	<title>Potree Viewer - Light & Shadow</title>
+
+	<link rel="stylesheet" type="text/css" href="../src/viewer/potree.css">
+</head>
+
+<body>
+	<a href="/catalogue.html"
+		style="position: fixed; top: 10px; left: 10px; z-index: 10000; background: rgba(17, 24, 39, 0.88); color: #38bdf8; padding: 6px 14px; border-radius: 6px; text-decoration: none; font-family: system-ui, -apple-system, sans-serif; font-size: 12px; font-weight: 600; border: 1px solid rgba(255, 255, 255, 0.2); backdrop-filter: blur(8px); box-shadow: 0 4px 12px rgba(0,0,0,0.5); transition: background 0.2s;"
+		onmouseover="this.style.background='rgba(31, 41, 55, 0.95)'"
+		onmouseout="this.style.background='rgba(17, 24, 39, 0.88)'">← Examples Index</a>
+
+	<div class="potree_container" style="position: absolute; width: 100%; height: 100%; left: 0px; top: 0px;">
+		<div id="potree_render_area" style="background-image: url('../resources/images/background.jpg');">
+			<div id="light_controls" style="position: absolute; bottom: 16px; left: 50%; transform: translateX(-50%); z-index: 10000; display: flex; flex-direction: column; gap: 8px; padding: 10px 14px; background: rgba(17, 24, 39, 0.92); border: 1px solid rgba(255,255,255,0.16); border-radius: 10px; color: #f3f4f6; font-family: system-ui, -apple-system, sans-serif; font-size: 11px; backdrop-filter: blur(10px); box-shadow: 0 6px 20px rgba(0,0,0,0.55); max-width: calc(100vw - 32px);">
+				<div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+					<button id="animation_toggle" style="background: #0284c7; color: #fff; border: none; border-radius: 6px; padding: 5px 10px; font-weight: 600; cursor: pointer;">⏸ Pause</button>
+					<button id="btn_pick_light" title="Click on pointcloud to place spotlight with a Point Measure" style="background: #0f766e; color: #fff; border: none; border-radius: 6px; padding: 5px 10px; font-weight: 600; cursor: pointer;">📍 Pick Light Pos</button>
+					<button id="btn_from_last_point" title="Move spotlight to the latest measurement point" style="background: rgba(51, 65, 85, 0.85); color: #e2e8f0; border: 1px solid rgba(255,255,255,0.18); border-radius: 6px; padding: 5px 10px; font-weight: 600; cursor: pointer;">📌 From Last Point</button>
+					<div style="display: inline-flex; align-items: center; gap: 4px;">
+						<button id="btn_cast_light" style="background: rgba(51, 65, 85, 0.8); color: #cbd5e1; border: 1px solid rgba(255,255,255,0.18); border-radius: 6px; padding: 5px 9px; font-weight: 600; cursor: pointer;">💡 Light: OFF</button>
+						<input type="color" id="light_color_picker" value="#ffe899" title="Light color" style="width: 24px; height: 22px; border: none; background: transparent; cursor: pointer;">
+					</div>
+					<div style="display: inline-flex; align-items: center; gap: 4px;">
+						<button id="btn_cast_shadow" style="background: #991b1b; color: #fff; border: 1px solid rgba(248,113,113,0.5); border-radius: 6px; padding: 5px 9px; font-weight: 600; cursor: pointer;">🌑 Shadow: ON</button>
+						<input type="color" id="shadow_color_picker" value="#990000" title="Shadow color" style="width: 24px; height: 22px; border: none; background: transparent; cursor: pointer;">
+					</div>
+					<button id="btn_sharp_shadows" title="Toggle NearestFilter + 1-tap crisp shadows vs 9-tap soft PCF" style="background: rgba(51, 65, 85, 0.8); color: #cbd5e1; border: 1px solid rgba(255,255,255,0.18); border-radius: 6px; padding: 5px 9px; font-weight: 600; cursor: pointer;">🔪 Sharp: OFF</button>
+					<button id="btn_freeze_sm" title="Lock shadow map when moving viewer camera to prevent LOD flicker (auto-refreshes when sensor moves)" style="background: rgba(51, 65, 85, 0.8); color: #cbd5e1; border: 1px solid rgba(255,255,255,0.18); border-radius: 6px; padding: 5px 9px; font-weight: 600; cursor: pointer;">❄️ Freeze SM: OFF</button>
+					<button id="btn_toggle_docs" title="Show/hide integration documentation for SpotLight shadow & light casting" style="background: rgba(56, 189, 248, 0.16); color: #38bdf8; border: 1px solid rgba(56, 189, 248, 0.4); border-radius: 6px; padding: 5px 10px; font-weight: 600; cursor: pointer;">📖 Info / Docs</button>
+				</div>
+				<div style="display: flex; align-items: center; gap: 12px; flex-wrap: wrap; border-top: 1px solid rgba(255,255,255,0.08); padding-top: 7px;">
+					<label style="display: inline-flex; align-items: center; gap: 5px;">
+						Yaw
+						<input type="range" id="light_yaw" min="0" max="360" step="1" value="0" style="width: 78px; accent-color: #38bdf8;">
+						<span id="light_yaw_val" style="min-width: 30px; color: #38bdf8; font-family: monospace;">0°</span>
+					</label>
+					<label style="display: inline-flex; align-items: center; gap: 5px;">
+						Pitch
+						<input type="range" id="light_pitch" min="-89" max="89" step="1" value="-35" style="width: 78px; accent-color: #38bdf8;">
+						<span id="light_pitch_val" style="min-width: 32px; color: #38bdf8; font-family: monospace;">-35°</span>
+					</label>
+					<label style="display: inline-flex; align-items: center; gap: 5px;">
+						Cone
+						<input type="range" id="light_cone" min="5" max="85" step="1" value="45" style="width: 72px; accent-color: #f59e0b;">
+						<span id="light_cone_val" style="min-width: 28px; color: #f59e0b; font-family: monospace;">45°</span>
+					</label>
+					<label style="display: inline-flex; align-items: center; gap: 5px;">
+						Range
+						<input type="range" id="light_range" min="20" max="2000" step="10" value="500" style="width: 72px; accent-color: #f59e0b;">
+						<span id="light_range_val" style="min-width: 38px; color: #f59e0b; font-family: monospace;">500m</span>
+					</label>
+					<label style="display: inline-flex; align-items: center; gap: 5px;">
+						+Z
+						<input type="range" id="light_z_offset" min="0" max="50" step="0.5" value="5" style="width: 64px; accent-color: #34d399;">
+						<span id="light_z_offset_val" style="min-width: 32px; color: #34d399; font-family: monospace;">5.0m</span>
+					</label>
+					<label style="display: inline-flex; align-items: center; gap: 5px;" title="Depth bias multiplier on point radius">
+						Bias
+						<input type="range" id="light_bias" min="0.2" max="5.0" step="0.1" value="2.0" style="width: 60px; accent-color: #a78bfa;">
+						<span id="light_bias_val" style="min-width: 28px; color: #a78bfa; font-family: monospace;">2.0x</span>
+					</label>
+				</div>
+			</div>
+
+			<!-- Collapsible Integration Info / Documentation Panel -->
+			<div id="light_docs_panel" style="display: none; position: fixed; top: 56px; left: 16px; width: 490px; max-width: calc(100vw - 32px); max-height: calc(100vh - 150px); overflow-y: auto; z-index: 10010; background: rgba(15, 23, 42, 0.96); border: 1px solid rgba(56, 189, 248, 0.35); border-radius: 12px; color: #e2e8f0; font-family: system-ui, -apple-system, sans-serif; font-size: 12px; line-height: 1.5; backdrop-filter: blur(12px); box-shadow: 0 12px 32px rgba(0,0,0,0.65); padding: 14px 16px;">
+				<div style="display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid rgba(255,255,255,0.1); padding-bottom: 8px; margin-bottom: 10px;">
+					<strong style="color: #38bdf8; font-size: 13px;">📖 Visibility / Shadow &amp; Light — Integration Docs</strong>
+					<button id="btn_close_docs" style="background: rgba(71, 85, 105, 0.6); color: #f8fafc; border: none; border-radius: 5px; padding: 2px 8px; font-size: 11px; font-weight: 600; cursor: pointer;">✕</button>
+				</div>
+
+				<!-- Option A: VisibilitySensor -->
+				<div style="margin-bottom: 14px; padding-bottom: 12px; border-bottom: 1px solid rgba(255,255,255,0.1);">
+					<div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px;">
+						<strong style="color: #34d399; font-size: 12px;">Option A — Custom Class: <code>Potree.VisibilitySensor</code> (Recommended)</strong>
+						<button id="btn_copy_docs_sensor" style="background: rgba(52, 211, 153, 0.16); color: #34d399; border: 1px solid rgba(52, 211, 153, 0.4); border-radius: 5px; padding: 2px 8px; font-size: 10px; font-weight: 600; cursor: pointer;">📋 Copy</button>
+					</div>
+					<p style="margin: 0 0 6px 0; color: #cbd5e1; font-size: 11px;">
+						Simulates line-of-sight visibility (visible vs. occluded regions) without calling Three.js lighting or shader uniform APIs directly. Automatically applies shading to existing and newly loaded point clouds.
+					</p>
+					<table style="width: 100%; border-collapse: collapse; font-size: 11px; margin-bottom: 8px;">
+						<tr style="border-bottom: 1px solid rgba(255,255,255,0.08);">
+							<td style="padding: 3px 6px; color: #34d399; font-family: monospace;">position / heightOffset</td>
+							<td style="padding: 3px 6px; color: #cbd5e1;">Observer XYZ (<code>Vector3</code> / <code>[x,y,z]</code>) and <code>+Z</code> offset (m)</td>
+						</tr>
+						<tr style="border-bottom: 1px solid rgba(255,255,255,0.08);">
+							<td style="padding: 3px 6px; color: #34d399; font-family: monospace;">yaw / pitch / target</td>
+							<td style="padding: 3px 6px; color: #cbd5e1;">Heading (<code>0..360°</code>), tilt (<code>-89..89°</code>), or 3D <code>target</code> point</td>
+						</tr>
+						<tr style="border-bottom: 1px solid rgba(255,255,255,0.08);">
+							<td style="padding: 3px 6px; color: #34d399; font-family: monospace;">coneAngle / range</td>
+							<td style="padding: 3px 6px; color: #cbd5e1;">Field-of-view cone (<code>5..85°</code>) and max distance (m)</td>
+						</tr>
+						<tr style="border-bottom: 1px solid rgba(255,255,255,0.08);">
+							<td style="padding: 3px 6px; color: #34d399; font-family: monospace;">showVisible / visibleColor</td>
+							<td style="padding: 3px 6px; color: #cbd5e1;">Highlight line-of-sight points with a solid color</td>
+						</tr>
+						<tr style="border-bottom: 1px solid rgba(255,255,255,0.08);">
+							<td style="padding: 3px 6px; color: #34d399; font-family: monospace;">showOccluded / occludedColor</td>
+							<td style="padding: 3px 6px; color: #cbd5e1;">Tint occluded (shadowed) points with a color</td>
+						</tr>
+						<tr>
+							<td style="padding: 3px 6px; color: #34d399; font-family: monospace;">sharpShadows / freezeShadowMap / biasScale</td>
+							<td style="padding: 3px 6px; color: #cbd5e1;">Crisp NearestFilter edges, lock shadow map vs viewer LOD, and depth bias scale</td>
+						</tr>
+					</table>
+					<pre id="light_docs_code_sensor" style="margin: 0; padding: 10px; background: #020617; border: 1px solid rgba(255,255,255,0.1); border-radius: 8px; overflow-x: auto; font-size: 11px; line-height: 1.45; color: #e2e8f0;"><code>import { VisibilitySensor } from 'dm-potree';
+
+const sensor = new VisibilitySensor({
+  viewer,
+  position: [x, y, z],
+  heightOffset: 5,
+  yaw: 45,
+  pitch: -35,
+  coneAngle: 45,
+  range: 500,
+  showVisible: true,
+  visibleColor: '#ffe899',
+  showOccluded: true,
+  occludedColor: '#990000',
+  showHelper: true,
+});
+
+// Update any parameter(s) at runtime:
+sensor.update({ yaw: 120, pitch: -20, coneAngle: 60 });
+sensor.lookAtTarget([tx, ty, tz]);
+
+// Place &amp; live-bind using a Point Measure:
+sensor.pickPositionFromViewer();
+// Or bind to an existing Measure:
+// sensor.bindToMeasure(existingMeasure);
+
+// Toggle or clean up:
+// sensor.setEnabled(false);
+// sensor.dispose();</code></pre>
+				</div>
+
+				<!-- Option B: Direct SpotLight + Uniforms (Objectless) -->
+				<div>
+					<div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px;">
+						<strong style="color: #f59e0b; font-size: 12px;">Option B — Direct <code>THREE.SpotLight</code> &amp; Uniforms (Objectless)</strong>
+						<button id="btn_copy_docs_light" style="background: rgba(245, 158, 11, 0.16); color: #f59e0b; border: 1px solid rgba(245, 158, 11, 0.4); border-radius: 5px; padding: 2px 8px; font-size: 10px; font-weight: 600; cursor: pointer;">📋 Copy</button>
+					</div>
+					<p style="margin: 0 0 6px 0; color: #cbd5e1; font-size: 11px;">
+						Potree's EDL renderer automatically generates shadow maps for any <code>THREE.SpotLight</code> in <code>viewer.scene.scene</code>. Control shadow/light rendering directly via pointcloud uniforms:
+					</p>
+					<table style="width: 100%; border-collapse: collapse; font-size: 11px; margin-bottom: 8px;">
+						<tr style="border-bottom: 1px solid rgba(255,255,255,0.08);">
+							<td style="padding: 3px 6px; color: #f59e0b; font-family: monospace;">uShadowMode</td>
+							<td style="padding: 3px 6px; color: #cbd5e1;">Bitmask int: <code>0</code>=Off, <code>1</code>=Shadow only (default), <code>2</code>=Light only, <code>3</code>=Both</td>
+						</tr>
+						<tr style="border-bottom: 1px solid rgba(255,255,255,0.08);">
+							<td style="padding: 3px 6px; color: #f59e0b; font-family: monospace;">uLightColor</td>
+							<td style="padding: 3px 6px; color: #cbd5e1;"><code>[r, g, b]</code> in <code>0..1</code>. Replaces color of visible points when Light is ON.</td>
+						</tr>
+						<tr>
+							<td style="padding: 3px 6px; color: #f59e0b; font-family: monospace;">uShadowColor</td>
+							<td style="padding: 3px 6px; color: #cbd5e1;"><code>[r, g, b]</code> in <code>0..1</code>. Multiplies occluded points when Shadow is ON.</td>
+						</tr>
+					</table>
+					<pre id="light_docs_code_light" style="margin: 0; padding: 10px; background: #020617; border: 1px solid rgba(255,255,255,0.1); border-radius: 8px; overflow-x: auto; font-size: 11px; line-height: 1.45; color: #e2e8f0;"><code>// 1. Add SpotLight (and optional frustum helper) to viewer.scene.scene
+const light = new THREE.SpotLight();
+light.position.set(x, y, z);
+light.angle = THREE.MathUtils.degToRad(45); // cone angle
+light.distance = 500;                       // range in scene units
+light.lookAt(targetX, targetY, targetZ);
+light.updateMatrixWorld();
+viewer.scene.scene.add(light);
+
+const helper = new Potree.SpotLightHelper(light, new THREE.Color(0xff0000));
+viewer.scene.scene.add(helper);
+
+// 2. Configure Shadow / Light mode &amp; colors on each pointcloud
+const castShadow = true;  // bit 1
+const castLight  = true;  // bit 2
+const modeMask   = (castShadow ? 1 : 0) | (castLight ? 2 : 0);
+
+for (const pc of viewer.scene.pointclouds) {
+  const u = pc.material.uniforms;
+  u.uShadowMode.value  = modeMask;         // 0=Off, 1=Shadow, 2=Light, 3=Both
+  u.uLightColor.value  = [1.0, 0.91, 0.6]; // RGB 0..1
+  u.uShadowColor.value = [0.6, 0.0, 0.0];  // RGB 0..1
+}
+
+// 3. Optional: Place &amp; live-bind light to a Point Measure
+const measure = viewer.measuringTool.startInsertion({ maxMarkers: 1 });
+const syncPos = () =&gt; {
+  const pt = measure.points[measure.points.length - 1]?.position;
+  if (!pt) return;
+  light.position.set(pt.x, pt.y, pt.z + 5);
+  light.lookAt(target);
+  light.updateMatrixWorld();
+  helper.update();
+};
+['marker_added', 'marker_moved', 'marker_dropped']
+  .forEach(evt =&gt; measure.addEventListener(evt, syncPos));</code></pre>
+				</div>
+			</div>
+		</div>
+		<div id="potree_sidebar_container"></div>
+	</div>
+
+	<script type="module">
+		import Potree, {Viewer, THREE} from './potree_bridge.js';
+
+		window.viewer = new Viewer(document.getElementById("potree_render_area"));
+
+		viewer.setEDLEnabled(true);
+		viewer.setFOV(60);
+		viewer.setPointBudget(3_000_000);
+		viewer.setMinNodeSize(0);
+		viewer.loadSettingsFromURL();
+		viewer.setDescription("");
+
+		viewer.loadGUI(() => {
+			viewer.setLanguage('en');
+			viewer.toggleSidebar();
+		});
+
+		const sensor = new Potree.VisibilitySensor({
+			viewer,
+			heightOffset: 5,
+			yaw: 0,
+			pitch: -35,
+			coneAngle: 45,
+			range: 1000,
+			showVisible: false,
+			showOccluded: true,
+			visibleColor: '#ffe899',
+			occludedColor: '#990000',
+			showHelper: true,
+		});
+		window.visibilitySensor = sensor;
+
+		let animation = null;
+
+		const toggleBtn = document.getElementById("animation_toggle");
+		const pauseOrbit = () => {
+			if (animation && animation.tween) {
+				animation.pause();
+				toggleBtn.textContent = "▶ Orbit";
+			}
+		};
+
+		toggleBtn.addEventListener("click", () => {
+			if (!animation) return;
+			if (!animation.tween) {
+				toggleBtn.textContent = "⏸ Pause";
+				sensor.setHeightOffset(0);
+				animation.resume();
+			} else {
+				toggleBtn.textContent = "▶ Orbit";
+				animation.pause();
+			}
+		});
+
+		const yawInput = document.getElementById("light_yaw");
+		const yawVal = document.getElementById("light_yaw_val");
+		const pitchInput = document.getElementById("light_pitch");
+		const pitchVal = document.getElementById("light_pitch_val");
+		const coneInput = document.getElementById("light_cone");
+		const coneVal = document.getElementById("light_cone_val");
+		const rangeInput = document.getElementById("light_range");
+		const rangeVal = document.getElementById("light_range_val");
+		const zOffsetInput = document.getElementById("light_z_offset");
+		const zOffsetVal = document.getElementById("light_z_offset_val");
+		const biasInput = document.getElementById("light_bias");
+		const biasVal = document.getElementById("light_bias_val");
+
+		const syncSlidersFromSensor = () => {
+			yawInput.value = String(Math.round(sensor.yaw));
+			yawVal.textContent = `${Math.round(sensor.yaw)}°`;
+			pitchInput.value = String(Math.round(sensor.pitch));
+			pitchVal.textContent = `${Math.round(sensor.pitch)}°`;
+			coneInput.value = String(Math.round(sensor.coneAngle));
+			coneVal.textContent = `${Math.round(sensor.coneAngle)}°`;
+			rangeInput.value = String(Math.round(sensor.range));
+			rangeVal.textContent = `${Math.round(sensor.range)}m`;
+			zOffsetInput.value = String(sensor.heightOffset);
+			zOffsetVal.textContent = `${sensor.heightOffset.toFixed(1)}m`;
+		};
+
+		document.getElementById("btn_pick_light").addEventListener("click", () => {
+			pauseOrbit();
+			sensor.setHeightOffset(parseFloat(zOffsetInput.value));
+			sensor.pickPositionFromViewer({ name: 'VisibilityOrigin' });
+		});
+
+		document.getElementById("btn_from_last_point").addEventListener("click", () => {
+			const measures = viewer.scene.measurements || [];
+			for (let i = measures.length - 1; i >= 0; i--) {
+				const m = measures[i];
+				if (m.points && m.points.length > 0) {
+					pauseOrbit();
+					sensor.setHeightOffset(parseFloat(zOffsetInput.value));
+					sensor.bindToMeasure(m);
+					return;
+				}
+			}
+			alert("No point measurement found in scene. Click 'Pick Light Pos' to place one.");
+		});
+
+		yawInput.addEventListener("input", () => {
+			pauseOrbit();
+			const v = parseFloat(yawInput.value);
+			yawVal.textContent = `${v}°`;
+			sensor.setYaw(v);
+		});
+		pitchInput.addEventListener("input", () => {
+			pauseOrbit();
+			const v = parseFloat(pitchInput.value);
+			pitchVal.textContent = `${v}°`;
+			sensor.setPitch(v);
+		});
+		coneInput.addEventListener("input", () => {
+			const v = parseFloat(coneInput.value);
+			coneVal.textContent = `${v}°`;
+			sensor.setConeAngle(v);
+		});
+		rangeInput.addEventListener("input", () => {
+			const v = parseFloat(rangeInput.value);
+			rangeVal.textContent = `${v}m`;
+			sensor.setRange(v);
+		});
+		zOffsetInput.addEventListener("input", () => {
+			pauseOrbit();
+			const v = parseFloat(zOffsetInput.value);
+			zOffsetVal.textContent = `${v.toFixed(1)}m`;
+			sensor.setHeightOffset(v);
+		});
+		biasInput.addEventListener("input", () => {
+			const v = parseFloat(biasInput.value);
+			biasVal.textContent = `${v.toFixed(1)}x`;
+			sensor.setBiasScale(v);
+		});
+
+		const btnCastLight = document.getElementById("btn_cast_light");
+		const btnCastShadow = document.getElementById("btn_cast_shadow");
+		const btnSharpShadows = document.getElementById("btn_sharp_shadows");
+		const btnFreezeSM = document.getElementById("btn_freeze_sm");
+		const lightColorPicker = document.getElementById("light_color_picker");
+		const shadowColorPicker = document.getElementById("shadow_color_picker");
+
+		const updateButtonStyles = () => {
+			btnCastLight.textContent = sensor.showVisible ? "💡 Light: ON" : "💡 Light: OFF";
+			btnCastLight.style.background = sensor.showVisible ? "#b45309" : "rgba(51, 65, 85, 0.8)";
+			btnCastLight.style.color = sensor.showVisible ? "#fff" : "#cbd5e1";
+			btnCastLight.style.borderColor = sensor.showVisible ? "rgba(251, 191, 36, 0.6)" : "rgba(255,255,255,0.18)";
+
+			btnCastShadow.textContent = sensor.showOccluded ? "🌑 Shadow: ON" : "🌑 Shadow: OFF";
+			btnCastShadow.style.background = sensor.showOccluded ? "#991b1b" : "rgba(51, 65, 85, 0.8)";
+			btnCastShadow.style.color = sensor.showOccluded ? "#fff" : "#cbd5e1";
+			btnCastShadow.style.borderColor = sensor.showOccluded ? "rgba(248, 113, 113, 0.5)" : "rgba(255,255,255,0.18)";
+
+			btnSharpShadows.textContent = sensor.sharpShadows ? "🔪 Sharp: ON" : "🔪 Sharp: OFF";
+			btnSharpShadows.style.background = sensor.sharpShadows ? "#0e7490" : "rgba(51, 65, 85, 0.8)";
+			btnSharpShadows.style.color = sensor.sharpShadows ? "#fff" : "#cbd5e1";
+			btnSharpShadows.style.borderColor = sensor.sharpShadows ? "rgba(34, 211, 238, 0.55)" : "rgba(255,255,255,0.18)";
+
+			btnFreezeSM.textContent = sensor.freezeShadowMap ? "❄️ Freeze SM: ON" : "❄️ Freeze SM: OFF";
+			btnFreezeSM.style.background = sensor.freezeShadowMap ? "#4f46e5" : "rgba(51, 65, 85, 0.8)";
+			btnFreezeSM.style.color = sensor.freezeShadowMap ? "#fff" : "#cbd5e1";
+			btnFreezeSM.style.borderColor = sensor.freezeShadowMap ? "rgba(129, 140, 248, 0.55)" : "rgba(255,255,255,0.18)";
+		};
+		updateButtonStyles();
+
+		btnCastLight.addEventListener("click", () => {
+			sensor.setShowVisible(!sensor.showVisible);
+			updateButtonStyles();
+		});
+		btnCastShadow.addEventListener("click", () => {
+			sensor.setShowOccluded(!sensor.showOccluded);
+			updateButtonStyles();
+		});
+		btnSharpShadows.addEventListener("click", () => {
+			sensor.setSharpShadows(!sensor.sharpShadows);
+			updateButtonStyles();
+		});
+		btnFreezeSM.addEventListener("click", () => {
+			sensor.setFreezeShadowMap(!sensor.freezeShadowMap);
+			updateButtonStyles();
+		});
+		lightColorPicker.addEventListener("input", () => sensor.setVisibleColor(lightColorPicker.value));
+		shadowColorPicker.addEventListener("input", () => sensor.setOccludedColor(shadowColorPicker.value));
+
+		// Info / Documentation panel toggle & copy snippets
+		const docsPanel = document.getElementById("light_docs_panel");
+		const btnToggleDocs = document.getElementById("btn_toggle_docs");
+		const btnCloseDocs = document.getElementById("btn_close_docs");
+
+		const setDocsOpen = (open) => {
+			docsPanel.style.display = open ? "block" : "none";
+			btnToggleDocs.style.background = open ? "#0284c7" : "rgba(56, 189, 248, 0.16)";
+			btnToggleDocs.style.color = open ? "#fff" : "#38bdf8";
+		};
+		btnToggleDocs.addEventListener("click", () => setDocsOpen(docsPanel.style.display === "none"));
+		btnCloseDocs.addEventListener("click", () => setDocsOpen(false));
+
+		const wireCopyButton = (btnId, codeId) => {
+			const btn = document.getElementById(btnId);
+			const codeEl = document.getElementById(codeId);
+			btn.addEventListener("click", async () => {
+				try {
+					await navigator.clipboard.writeText(codeEl.innerText);
+					btn.textContent = "✓ Copied";
+					setTimeout(() => { btn.textContent = "📋 Copy"; }, 1500);
+				} catch {
+					btn.textContent = "Copy failed";
+					setTimeout(() => { btn.textContent = "📋 Copy"; }, 1500);
+				}
+			});
+		};
+		wireCopyButton("btn_copy_docs_sensor", "light_docs_code_sensor");
+		wireCopyButton("btn_copy_docs_light", "light_docs_code_light");
+
+		// Potree.loadPointCloud("http://5.9.65.151/mschuetz/potree/resources/pointclouds/opentopography/CA13_1.4/cloud.js", "CA13", (e) => {
+		Potree.loadPointCloud("../pointclouds/vegetation_zone_ROW_75_20_1_64930dd1.las_converted/metadata.json", "Vegetation", (e) => {
+			viewer.scene.addPointCloud(e.pointcloud);
+
+			const material = e.pointcloud.material;
+			material.size = 1;
+			material.pointSizeType = Potree.PointSizeType.ADAPTIVE;
+
+			viewer.zoomTo(e.pointcloud);
+
+			// Build visibility sensor range & orbit path dynamically from pointcloud world bounds
+			const bbox = e.pointcloud.getBoundingBoxWorld();
+			const center = bbox.getCenter(new THREE.Vector3());
+			const size = bbox.getSize(new THREE.Vector3());
+			const maxDim = Math.max(size.x, size.y, size.z, 1);
+
+			const autoRange = Math.max(maxDim * 2.5, 200);
+			rangeInput.max = String(Math.max(2000, Math.ceil(autoRange * 2)));
+			sensor.setRange(autoRange);
+
+			const rx = Math.max(size.x * 0.38, 5);
+			const ry = Math.max(size.y * 0.38, 5);
+			const baseZ = bbox.max.z + Math.max(size.z * 0.12, 2);
+			const zWave = Math.max(size.z * 0.08, 1);
+			const numWaypoints = 10;
+
+			const path = [];
+			for (let i = 0; i < numWaypoints; i++) {
+				const angle = (i / numWaypoints) * Math.PI * 2;
+				path.push(new THREE.Vector3(
+					center.x + Math.cos(angle) * rx,
+					center.y + Math.sin(angle) * ry,
+					baseZ + Math.sin(angle * 2) * zWave
+				));
+			}
+
+			sensor.update({ position: path[0], heightOffset: 0, target: center });
+			syncSlidersFromSensor();
+
+			const animationPath = new Potree.AnimationPath(path);
+			animationPath.closed = true;
+
+			// Render path
+			const line = new THREE.Line(animationPath.getGeometry(), new THREE.LineBasicMaterial({color: 0x38bdf8}));
+			viewer.scene.scene.add(line);
+
+			// Render control points scaled to the pointcloud size
+			const markerRadius = Math.max(maxDim * 0.01, 0.4);
+			const sphereGeo = new THREE.SphereGeometry(markerRadius, 16, 16);
+			const sphereMat = new THREE.MeshBasicMaterial({color: 0x0000ff});
+			for (const pos of path) {
+				const s = new THREE.Mesh(sphereGeo, sphereMat);
+				s.position.copy(pos);
+				viewer.scene.scene.add(s);
+			}
+
+			// Animate visibility sensor along path, aiming down toward the pointcloud center
+			const speed = Math.max(maxDim * 0.25, 10);
+			animation = animationPath.animate(0, Infinity, speed, (t) => {
+				animation.repeat = true;
+				const point = animation.getPoint(t);
+				sensor.update({ position: point, heightOffset: 0, target: center });
+			});
+			window.animation = animation;
+		});
+	</script>
+</body>
+
+</html>

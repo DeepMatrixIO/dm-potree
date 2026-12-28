@@ -1,0 +1,239 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+	<meta charset="utf-8">
+	<meta name="description" content="">
+	<meta name="author" content="">
+	<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+	<title>Potree Viewer</title>
+
+	<link rel="stylesheet" type="text/css" href="../src/viewer/potree.css">
+</head>
+
+<body>
+	<a href="/catalogue.html"
+		style="position: fixed; top: 10px; left: 10px; z-index: 10000; background: rgba(17, 24, 39, 0.88); color: #38bdf8; padding: 6px 14px; border-radius: 6px; text-decoration: none; font-family: system-ui, -apple-system, sans-serif; font-size: 12px; font-weight: 600; border: 1px solid rgba(255, 255, 255, 0.2); backdrop-filter: blur(8px); box-shadow: 0 4px 12px rgba(0,0,0,0.5); transition: background 0.2s;"
+		onmouseover="this.style.background='rgba(31, 41, 55, 0.95)'"
+		onmouseout="this.style.background='rgba(17, 24, 39, 0.88)'">← Examples Index</a>
+
+	<!-- INCLUDE ADDITIONAL DEPENDENCIES HERE -->
+	<!-- INCLUDE SETTINGS HERE -->
+
+	<div class="potree_container" style="position: absolute; width: 100%; height: 100%; left: 0px; top: 0px; ">
+		<div id="potree_render_area" style="background-image: url('../resources/images/background.jpg');">
+			<div id="anim_controls" style="position: absolute; bottom: 16px; left: 50%; transform: translateX(-50%); z-index: 10000; display: flex; align-items: center; gap: 8px; padding: 8px 12px; background: rgba(17, 24, 39, 0.9); border: 1px solid rgba(255,255,255,0.16); border-radius: 10px; color: #f3f4f6; font-family: system-ui, -apple-system, sans-serif; font-size: 11px; backdrop-filter: blur(10px); box-shadow: 0 6px 20px rgba(0,0,0,0.5);">
+				<button id="btn_anim_back" title="Step backward along the animation path" style="background: rgba(51, 65, 85, 0.9); color: #f8fafc; border: 1px solid rgba(255,255,255,0.18); border-radius: 6px; padding: 5px 10px; font-weight: 600; cursor: pointer;">⏮ Back</button>
+				<button id="btn_anim_toggle" style="background: #0284c7; color: #fff; border: none; border-radius: 6px; padding: 5px 10px; font-weight: 600; cursor: pointer;">⏸ Pause</button>
+				<button id="btn_anim_fwd" title="Step forward along the animation path" style="background: rgba(51, 65, 85, 0.9); color: #f8fafc; border: 1px solid rgba(255,255,255,0.18); border-radius: 6px; padding: 5px 10px; font-weight: 600; cursor: pointer;">Fwd ⏭</button>
+				<span id="anim_progress" style="min-width: 34px; text-align: center; color: #38bdf8; font-family: monospace; font-weight: 600;">0%</span>
+				<button id="btn_cam_switch" title="Jump between the static overview camera and the animated path camera" style="background: #0f766e; color: #fff; border: 1px solid rgba(45,212,191,0.45); border-radius: 6px; padding: 5px 10px; font-weight: 600; cursor: pointer;">🎥 Animated Camera (Jump to Static)</button>
+			</div>
+		</div>
+		<div id="potree_sidebar_container"> </div>
+	</div>
+
+	<script type="module">
+		import './potree_bridge.js';
+
+		import * as THREE from "three";
+
+		window.viewer = new Potree.Viewer(document.getElementById("potree_render_area"));
+
+		viewer.setEDLEnabled(true);
+		viewer.setFOV(60);
+		viewer.setPointBudget(1_000_000);
+		viewer.setMinNodeSize(0);
+		viewer.loadSettingsFromURL();
+
+		viewer.setDescription("");
+
+		viewer.loadGUI(() => {
+			viewer.setLanguage('en');
+			viewer.toggleSidebar();
+		});
+
+		let sphere = new THREE.Mesh(
+			new THREE.SphereGeometry(0.5, 32, 32),
+			new THREE.MeshNormalMaterial()
+		);
+		viewer.scene.scene.add(sphere);
+
+		// Vegetation pointcloud
+		Potree.loadPointCloud("../pointclouds/vegetation_zone_ROW_75_20_1_64930dd1.las_converted/metadata.json", "Vegetation", function (e) {
+			viewer.scene.addPointCloud(e.pointcloud);
+			let material = e.pointcloud.material;
+			material.size = 1;
+			material.pointSizeType = Potree.PointSizeType.ADAPTIVE;
+			material.uniforms.uShadowColor.value = [0.0, 0, 0];
+
+			viewer.zoomTo(e.pointcloud);
+
+			{ // Translate & scale Animation Path to the loaded pointcloud's TIGHT world bounds (actual points, not cubic octree root)
+				e.pointcloud.updateMatrixWorld(true);
+				const tightLocal = e.pointcloud.pcoGeometry?.tightBoundingBox;
+				const bbox = tightLocal
+					? tightLocal.clone().applyMatrix4(e.pointcloud.matrixWorld)
+					: e.pointcloud.getBoundingBoxWorld();
+				const center = bbox.getCenter(new THREE.Vector3());
+				const size = bbox.getSize(new THREE.Vector3());
+				const maxDim = Math.max(size.x, size.y, size.z, 1);
+
+				// Original Sigeom path shape, normalized and mapped into the pointcloud area
+				const rawPath = [
+					[-8.60, 13.67, 7.08],
+					[-12.21, 4.01, 7.45],
+					[-0.67, 4.55, 5.00],
+					[5.70, -4.38, 11.13],
+					[-7.75, -10.75, 14.78],
+					[-23.75, -4.88, 8.68],
+					[-21.78, 11.73, 11.22],
+				].map(v => new THREE.Vector3(...v));
+
+				const rawBox = new THREE.Box3().setFromPoints(rawPath);
+				const rawCenter = rawBox.getCenter(new THREE.Vector3());
+				const rawSize = rawBox.getSize(new THREE.Vector3());
+
+				const targetScaleX = Math.max(size.x * 0.55, 5) / Math.max(rawSize.x, 1);
+				const targetScaleY = Math.max(size.y * 0.75, 5) / Math.max(rawSize.y, 1);
+				const targetScaleZ = Math.max(size.z * 0.25, 2) / Math.max(rawSize.z, 1);
+				const baseZ = bbox.max.z + Math.max(size.z * 0.25, 8);
+
+				let path = rawPath.map(v => new THREE.Vector3(
+					center.x + (v.x - rawCenter.x) * targetScaleX,
+					center.y + (v.y - rawCenter.y) * targetScaleY,
+					baseZ + (v.z - rawCenter.z) * targetScaleZ
+				));
+
+				const markerScale = Math.max(maxDim * 0.015, 0.5);
+				sphere.scale.setScalar(markerScale);
+
+				let animationPath = new Potree.AnimationPath(path);
+				animationPath.closed = true;
+
+				{ // render the path
+					let geometry = animationPath.getGeometry();
+					let lineMat = new THREE.LineBasicMaterial({color: 0x38bdf8});
+					let line = new THREE.Line(geometry, lineMat);
+					viewer.scene.scene.add(line);
+				}
+
+				{ // render the control points of the path
+					const cpRadius = Math.max(maxDim * 0.008, 0.25);
+					const sg = new THREE.SphereGeometry(cpRadius, 24, 24);
+					const sm = new THREE.MeshBasicMaterial({color: 0xff0000});
+					for (let pos of path) {
+						let s = new THREE.Mesh(sg, sm);
+						s.position.copy(pos);
+						viewer.scene.scene.add(s);
+					}
+				}
+
+				{ // Animate along path, with one-click jump between Animated Camera and saved Static Camera
+					let useAnimatedCamera = true;
+					sphere.visible = !useAnimatedCamera;
+
+					// Initial static overview camera elevated outside the tight bounds, looking directly at the pointcloud center
+					let staticCamPos = new THREE.Vector3(
+						center.x - maxDim * 0.65,
+						center.y - maxDim * 0.65,
+						bbox.max.z + maxDim * 0.45
+					);
+					let staticCamTarget = center.clone();
+					let currentPathPoint = path[0].clone();
+
+					const btnBack = document.getElementById("btn_anim_back");
+					const btnToggle = document.getElementById("btn_anim_toggle");
+					const btnFwd = document.getElementById("btn_anim_fwd");
+					const progressEl = document.getElementById("anim_progress");
+					const btnCamSwitch = document.getElementById("btn_cam_switch");
+
+					const applyAtT = (t) => {
+						const wrapped = ((t % 1) + 1) % 1;
+						let point = animationPath.get(wrapped);
+						currentPathPoint.copy(point);
+						sphere.position.copy(point);
+						progressEl.textContent = `${Math.round(wrapped * 100)}%`;
+
+						if (useAnimatedCamera) {
+							viewer.scene.view.position.copy(point);
+							viewer.scene.view.lookAt(center);
+						}
+					};
+
+					let start = 0;
+					let end = Infinity;
+					let speed = Math.max(maxDim * 0.15, 8);
+					let animation = animationPath.animate(start, end, speed, t => {
+						animation.repeat = true;
+						applyAtT(t);
+					});
+					window.animation = animation;
+
+					const stepPath = (deltaT) => {
+						const wasPlaying = Boolean(animation.tween);
+						const nextT = (((animation.t || 0) + deltaT) % 1 + 1) % 1;
+						if (wasPlaying) animation.pause();
+						animation.t = nextT;
+						applyAtT(nextT);
+						if (wasPlaying) animation.resume();
+					};
+
+					btnBack.addEventListener("click", () => stepPath(-0.05));
+					btnFwd.addEventListener("click", () => stepPath(0.05));
+
+					btnToggle.addEventListener("click", () => {
+						if (!animation.tween) {
+							animation.resume();
+							btnToggle.textContent = "⏸ Pause";
+						} else {
+							animation.pause();
+							btnToggle.textContent = "▶ Play";
+						}
+					});
+
+					btnCamSwitch.addEventListener("click", () => {
+						if (useAnimatedCamera) {
+							// Jump to saved Static Camera
+							useAnimatedCamera = false;
+							sphere.visible = true;
+							viewer.scene.view.position.copy(staticCamPos);
+							viewer.scene.view.lookAt(staticCamTarget);
+							btnCamSwitch.textContent = "📷 Static Camera (Jump to Animated)";
+							btnCamSwitch.style.background = "rgba(51, 65, 85, 0.9)";
+							btnCamSwitch.style.borderColor = "rgba(148, 163, 184, 0.45)";
+						} else {
+							// Remember the user's current static viewpoint before jumping back to Animated Camera
+							staticCamPos.copy(viewer.scene.view.position);
+							staticCamTarget.copy(viewer.scene.view.getPivot());
+							useAnimatedCamera = true;
+							sphere.visible = false;
+							viewer.scene.view.position.copy(currentPathPoint);
+							viewer.scene.view.lookAt(center);
+							btnCamSwitch.textContent = "🎥 Animated Camera (Jump to Static)";
+							btnCamSwitch.style.background = "#0f766e";
+							btnCamSwitch.style.borderColor = "rgba(45,212,191,0.45)";
+						}
+					});
+				}
+
+				window.animationPath = animationPath;
+			}
+
+		});
+
+		function pause() {
+			animation.pause();
+			//light.disableShadowUpdates = true;
+		}
+
+		function resume() {
+			animation.resume();
+			//light.disableShadowUpdates = false;
+		}
+
+	</script>
+
+</body>
+
+</html>

@@ -1,0 +1,205 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+	<meta charset="utf-8">
+	<meta name="description" content="Potree Clipping Volume Example">
+	<meta name="author" content="">
+	<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+	<title>Potree Viewer - Clipping Volume</title>
+
+	<link rel="stylesheet" type="text/css" href="../src/viewer/potree.css">
+</head>
+
+<body>
+	<a href="/catalogue.html"
+		style="position: fixed; top: 10px; left: 10px; z-index: 10000; background: rgba(17, 24, 39, 0.88); color: #38bdf8; padding: 6px 14px; border-radius: 6px; text-decoration: none; font-family: system-ui, -apple-system, sans-serif; font-size: 12px; font-weight: 600; border: 1px solid rgba(255, 255, 255, 0.2); backdrop-filter: blur(8px); box-shadow: 0 4px 12px rgba(0,0,0,0.5); transition: background 0.2s;"
+		onmouseover="this.style.background='rgba(31, 41, 55, 0.95)'"
+		onmouseout="this.style.background='rgba(17, 24, 39, 0.88)'">← Examples Index</a>
+
+	<div class="potree_container" style="position: absolute; width: 100%; height: 100%; left: 0px; top: 0px;">
+		<div id="potree_render_area" style="background-image: url('../resources/images/background.jpg');">
+			<div id="clip_controls" style="position: absolute; bottom: 16px; left: 50%; transform: translateX(-50%); z-index: 10000; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 8px 14px; background: rgba(17, 24, 39, 0.92); border: 1px solid rgba(255,255,255,0.16); border-radius: 10px; color: #f3f4f6; font-family: system-ui, -apple-system, sans-serif; font-size: 11px; backdrop-filter: blur(10px); box-shadow: 0 6px 20px rgba(0,0,0,0.55); max-width: calc(100vw - 32px);">
+				<span style="color: #94a3b8; font-weight: 600;">Tools:</span>
+				<button id="btn_clip_volume" title="Volume Clip (Box)" style="display: inline-flex; align-items: center; gap: 4px; background: rgba(51, 65, 85, 0.9); color: #f8fafc; border: 1px solid rgba(255,255,255,0.18); border-radius: 6px; padding: 4px 8px; font-weight: 600; cursor: pointer;">
+					<img src="../resources/icons/clip_volume.svg" style="width: 18px; height: 18px; filter: invert(1);" alt="Clip Volume"/> Box
+				</button>
+				<button id="btn_clip_polygon" title="Polygon Clip" style="display: inline-flex; align-items: center; gap: 4px; background: rgba(51, 65, 85, 0.9); color: #f8fafc; border: 1px solid rgba(255,255,255,0.18); border-radius: 6px; padding: 4px 8px; font-weight: 600; cursor: pointer;">
+					<img src="../resources/icons/clip-polygon.svg" style="width: 18px; height: 18px; filter: invert(1);" alt="Clip Polygon"/> Polygon
+				</button>
+				<button id="btn_clip_screen" title="Screen Box Select (switches to Orthographic camera)" style="display: inline-flex; align-items: center; gap: 4px; background: rgba(51, 65, 85, 0.9); color: #f8fafc; border: 1px solid rgba(255,255,255,0.18); border-radius: 6px; padding: 4px 8px; font-weight: 600; cursor: pointer;">
+					<img src="../resources/icons/clip-screen.svg" style="width: 18px; height: 18px; filter: invert(1);" alt="Screen Clip"/> Screen
+				</button>
+				<button id="btn_clip_remove" title="Remove All Clipping Volumes" style="display: inline-flex; align-items: center; gap: 4px; background: rgba(153, 27, 27, 0.85); color: #fff; border: 1px solid rgba(248,113,113,0.45); border-radius: 6px; padding: 4px 8px; font-weight: 600; cursor: pointer;">
+					<img src="../resources/icons/remove.svg" style="width: 16px; height: 16px; filter: invert(1);" alt="Remove All"/> Clear
+				</button>
+				<span style="width: 1px; height: 20px; background: rgba(255,255,255,0.14);"></span>
+				<span style="color: #94a3b8; font-weight: 600;">Task:</span>
+				<button data-task="HIGHLIGHT" class="clip-task-btn" style="background: #0284c7; color: #fff; border: none; border-radius: 6px; padding: 5px 8px; font-weight: 600; cursor: pointer;">Highlight</button>
+				<button data-task="SHOW_INSIDE" class="clip-task-btn" style="background: rgba(51, 65, 85, 0.85); color: #cbd5e1; border: 1px solid rgba(255,255,255,0.16); border-radius: 6px; padding: 5px 8px; font-weight: 600; cursor: pointer;">Inside</button>
+				<button data-task="SHOW_OUTSIDE" class="clip-task-btn" style="background: rgba(51, 65, 85, 0.85); color: #cbd5e1; border: 1px solid rgba(255,255,255,0.16); border-radius: 6px; padding: 5px 8px; font-weight: 600; cursor: pointer;">Outside</button>
+				<button data-task="NONE" class="clip-task-btn" style="background: rgba(51, 65, 85, 0.85); color: #cbd5e1; border: 1px solid rgba(255,255,255,0.16); border-radius: 6px; padding: 5px 8px; font-weight: 600; cursor: pointer;">None</button>
+				<span style="width: 1px; height: 20px; background: rgba(255,255,255,0.14);"></span>
+				<button id="btn_clip_method" title="Toggle Inside Any vs Inside All" style="background: rgba(51, 65, 85, 0.85); color: #e2e8f0; border: 1px solid rgba(255,255,255,0.16); border-radius: 6px; padding: 5px 8px; font-weight: 600; cursor: pointer;">Method: Any</button>
+				<button id="btn_toggle_v1" style="background: #0f766e; color: #fff; border: 1px solid rgba(45,212,191,0.45); border-radius: 6px; padding: 5px 8px; font-weight: 600; cursor: pointer;">📦 Box 1: ON</button>
+				<button id="btn_toggle_v2" style="background: rgba(51, 65, 85, 0.85); color: #cbd5e1; border: 1px solid rgba(255,255,255,0.16); border-radius: 6px; padding: 5px 8px; font-weight: 600; cursor: pointer;">📦 Box 2: Hidden</button>
+			</div>
+		</div>
+		<div id="potree_sidebar_container"></div>
+	</div>
+
+	<script type="module">
+		import Potree, {Viewer, THREE} from './potree_bridge.js';
+
+		window.viewer = new Viewer(document.getElementById("potree_render_area"));
+
+		viewer.setEDLEnabled(true);
+		viewer.setFOV(60);
+		viewer.setPointBudget(2_000_000);
+		viewer.loadSettingsFromURL();
+		viewer.setClipTask(Potree.ClipTask.HIGHLIGHT);
+		viewer.setDescription(
+			"Mixed filters are evaluated as <b>AND</b> conditions by default unless a <b>STOP</b> filter " +
+			"(<code>viewer.scene.addStaticStopFilter()</code>) is added after each volume, which separates them into <b>OR</b> conditions."
+		);
+
+		// Automatically append a STOP filter after every added box/polygon volume so each acts as an OR condition
+		viewer.scene.addEventListener("volume_added", () => {
+			viewer.scene.addStaticStopFilter();
+		});
+		viewer.scene.addEventListener("polygon_clip_volume_added", () => {
+			viewer.scene.addStaticStopFilter();
+		});
+
+		viewer.loadGUI(() => {
+			viewer.setLanguage('en');
+			viewer.toggleSidebar();
+		});
+
+		let volVisible = null;
+		let volInvisible = null;
+
+		Potree.loadPointCloud("../pointclouds/vegetation_zone_ROW_75_20_1_64930dd1.las_converted/metadata.json", "Vegetation", (e) => {
+			const scene = viewer.scene;
+			const pointcloud = e.pointcloud;
+			scene.addPointCloud(pointcloud);
+
+			const material = pointcloud.material;
+			material.size = 1;
+			material.pointSizeType = Potree.PointSizeType.ADAPTIVE;
+
+			// Compute tight world bounds (actual points, not cubic octree root)
+			pointcloud.updateMatrixWorld(true);
+			const tightLocal = pointcloud.pcoGeometry?.tightBoundingBox;
+			const bbox = tightLocal
+				? tightLocal.clone().applyMatrix4(pointcloud.matrixWorld)
+				: pointcloud.getBoundingBoxWorld();
+			const center = bbox.getCenter(new THREE.Vector3());
+			const size = bbox.getSize(new THREE.Vector3());
+			const maxDim = Math.max(size.x, size.y, size.z, 1);
+
+			// Frame the pointcloud directly
+			scene.view.setView(
+				[center.x - maxDim * 0.55, center.y - maxDim * 0.70, bbox.max.z + maxDim * 0.45],
+				[center.x, center.y, center.z]
+			);
+
+			const boxScaleX = Math.max(size.x * 0.28, 10);
+			const boxScaleY = Math.max(size.y * 0.65, 10);
+			const boxScaleZ = Math.max(size.z * 1.1, 10);
+
+			{ // VOLUME 1: visible bounding box on the west side
+				volVisible = new Potree.BoxVolume();
+				volVisible.name = "Visible";
+				volVisible.scale.set(boxScaleX, boxScaleY, boxScaleZ);
+				volVisible.position.set(center.x - size.x * 0.22, center.y, center.z);
+				volVisible.clip = true;
+				volVisible.initialized = true;
+				volVisible.visible = true;
+				scene.addVolume(volVisible);
+			}
+
+			{ // VOLUME 2: hidden bounding box on the east side (toggle ON to clip)
+				volInvisible = new Potree.BoxVolume();
+				volInvisible.name = "Invisible";
+				volInvisible.scale.set(boxScaleX, boxScaleY, boxScaleZ);
+				volInvisible.position.set(center.x + size.x * 0.22, center.y, center.z);
+				volInvisible.clip = true;
+				volInvisible.initialized = true;
+				volInvisible.visible = false;
+				scene.addVolume(volInvisible);
+			}
+		});
+
+		const taskButtons = Array.from(document.querySelectorAll(".clip-task-btn"));
+		const setActiveTaskBtn = (taskName) => {
+			for (const btn of taskButtons) {
+				const active = btn.dataset.task === taskName;
+				btn.style.background = active ? "#0284c7" : "rgba(51, 65, 85, 0.85)";
+				btn.style.color = active ? "#fff" : "#cbd5e1";
+				btn.style.border = active ? "none" : "1px solid rgba(255,255,255,0.16)";
+			}
+		};
+
+		for (const btn of taskButtons) {
+			btn.addEventListener("click", () => {
+				const taskName = btn.dataset.task;
+				viewer.setClipTask(Potree.ClipTask[taskName]);
+				setActiveTaskBtn(taskName);
+			});
+		}
+
+		const btnToggleV1 = document.getElementById("btn_toggle_v1");
+		const btnToggleV2 = document.getElementById("btn_toggle_v2");
+
+		btnToggleV1.addEventListener("click", () => {
+			if (!volVisible) return;
+			volVisible.visible = !volVisible.visible;
+			btnToggleV1.textContent = volVisible.visible ? "📦 Box 1: ON" : "📦 Box 1: Hidden";
+			btnToggleV1.style.background = volVisible.visible ? "#0f766e" : "rgba(51, 65, 85, 0.85)";
+		});
+
+		btnToggleV2.addEventListener("click", () => {
+			if (!volInvisible) return;
+			volInvisible.visible = !volInvisible.visible;
+			btnToggleV2.textContent = volInvisible.visible ? "📦 Box 2: ON" : "📦 Box 2: Hidden";
+			btnToggleV2.style.background = volInvisible.visible ? "#0f766e" : "rgba(51, 65, 85, 0.85)";
+		});
+
+		const boxSelectTool = new Potree.ScreenBoxSelectTool(viewer);
+
+		document.getElementById("btn_clip_volume").addEventListener("click", () => {
+			viewer.volumeTool.startInsertion({clip: true});
+		});
+
+		document.getElementById("btn_clip_polygon").addEventListener("click", () => {
+			viewer.clippingTool.startInsertion({type: "polygon"});
+		});
+
+		document.getElementById("btn_clip_screen").addEventListener("click", () => {
+			if (!(viewer.scene.getActiveCamera() instanceof THREE.OrthographicCamera)) {
+				viewer.setCameraMode(Potree.CameraMode.ORTHOGRAPHIC);
+			}
+			boxSelectTool.startInsertion();
+		});
+
+		document.getElementById("btn_clip_remove").addEventListener("click", () => {
+			viewer.scene.removeAllClipVolumes();
+			viewer.scene.mixedFilters = [];
+			volVisible = null;
+			volInvisible = null;
+		});
+
+		let insideAll = false;
+		const btnClipMethod = document.getElementById("btn_clip_method");
+		btnClipMethod.addEventListener("click", () => {
+			insideAll = !insideAll;
+			viewer.setClipMethod(insideAll ? Potree.ClipMethod.INSIDE_ALL : Potree.ClipMethod.INSIDE_ANY);
+			btnClipMethod.textContent = insideAll ? "Method: All" : "Method: Any";
+			btnClipMethod.style.background = insideAll ? "#7c3aed" : "rgba(51, 65, 85, 0.85)";
+		});
+	</script>
+
+</body>
+
+</html>

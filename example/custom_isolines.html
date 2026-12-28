@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+	<meta charset="utf-8">
+	<meta name="description" content="Potree Custom Elevation Isolines Example">
+	<meta name="author" content="">
+	<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+	<title>Potree Viewer - Custom Isolines</title>
+
+	<link rel="stylesheet" type="text/css" href="../src/viewer/potree.css">
+</head>
+
+<body>
+	<a href="/catalogue.html"
+		style="position: fixed; top: 10px; left: 10px; z-index: 10000; background: rgba(17, 24, 39, 0.88); color: #38bdf8; padding: 6px 14px; border-radius: 6px; text-decoration: none; font-family: system-ui, -apple-system, sans-serif; font-size: 12px; font-weight: 600; border: 1px solid rgba(255, 255, 255, 0.2); backdrop-filter: blur(8px); box-shadow: 0 4px 12px rgba(0,0,0,0.5); transition: background 0.2s;"
+		onmouseover="this.style.background='rgba(31, 41, 55, 0.95)'"
+		onmouseout="this.style.background='rgba(17, 24, 39, 0.88)'">← Examples Index</a>
+
+	<div class="potree_container" style="position: absolute; width: 100%; height: 100%; left: 0px; top: 0px;">
+		<div id="potree_render_area" style="background-image: url('../resources/images/background.jpg');">
+			<div id="iso_controls" style="position: absolute; bottom: 16px; left: 50%; transform: translateX(-50%); z-index: 10000; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 8px 14px; background: rgba(17, 24, 39, 0.92); border: 1px solid rgba(255,255,255,0.16); border-radius: 10px; color: #f3f4f6; font-family: system-ui, -apple-system, sans-serif; font-size: 11px; backdrop-filter: blur(10px); box-shadow: 0 6px 20px rgba(0,0,0,0.55); max-width: calc(100vw - 32px);">
+				<button id="btn_iso_toggle" style="background: #0284c7; color: #fff; border: none; border-radius: 6px; padding: 5px 10px; font-weight: 600; cursor: pointer;">〰 Isolines: ON</button>
+				<label style="display: inline-flex; align-items: center; gap: 5px;">
+					Major
+					<input type="range" id="iso_main" min="0.5" max="20" step="0.5" value="2" style="width: 72px; accent-color: #ef4444;">
+					<span id="iso_main_val" style="min-width: 30px; color: #f87171; font-family: monospace;">2.0m</span>
+					<input type="color" id="iso_color_a" value="#ff1a1a" title="Major contour color" style="width: 22px; height: 20px; border: none; background: transparent; cursor: pointer;">
+				</label>
+				<label style="display: inline-flex; align-items: center; gap: 5px;">
+					Minor
+					<input type="range" id="iso_sec" min="0.2" max="10" step="0.1" value="0.5" style="width: 72px; accent-color: #34d399;">
+					<span id="iso_sec_val" style="min-width: 30px; color: #34d399; font-family: monospace;">0.5m</span>
+					<input type="color" id="iso_color_b" value="#111111" title="Minor contour color" style="width: 22px; height: 20px; border: none; background: transparent; cursor: pointer;">
+				</label>
+				<label style="display: inline-flex; align-items: center; gap: 5px;">
+					Width
+					<input type="range" id="iso_tol" min="0.01" max="0.5" step="0.01" value="0.06" style="width: 68px; accent-color: #38bdf8;">
+					<span id="iso_tol_val" style="min-width: 34px; color: #38bdf8; font-family: monospace;">0.06m</span>
+				</label>
+			</div>
+		</div>
+		<div id="potree_sidebar_container"></div>
+	</div>
+
+	<script type="module">
+		import Potree, {Viewer, THREE} from './potree_bridge.js';
+
+		window.viewer = new Viewer(document.getElementById("potree_render_area"));
+
+		viewer.setEDLEnabled(true);
+		viewer.setFOV(60);
+		viewer.setPointBudget(2_000_000);
+		viewer.loadSettingsFromURL();
+		viewer.setBackground("skybox");
+
+		viewer.loadGUI(() => {
+			viewer.setLanguage('en');
+			viewer.toggleSidebar();
+		});
+
+		viewer.setDescription(
+			"Custom GPU elevation contour isolines enabled via <code>material.setCustomDefine('draw_isolines', 1)</code> " +
+			"and configured via <code>customUniforms.isoValues</code>, <code>isoColorA</code>, and <code>isoColorB</code>."
+		);
+
+		let isolinesEnabled = true;
+		let activeMaterial = null;
+
+		const btnToggle = document.getElementById("btn_iso_toggle");
+		const mainInput = document.getElementById("iso_main");
+		const mainVal = document.getElementById("iso_main_val");
+		const secInput = document.getElementById("iso_sec");
+		const secVal = document.getElementById("iso_sec_val");
+		const tolInput = document.getElementById("iso_tol");
+		const tolVal = document.getElementById("iso_tol_val");
+		const colorAInput = document.getElementById("iso_color_a");
+		const colorBInput = document.getElementById("iso_color_b");
+
+		const hexToRgb01 = (hex) => {
+			const c = new THREE.Color(hex);
+			return [c.r, c.g, c.b];
+		};
+
+		const applyIsolines = () => {
+			const mainIso = parseFloat(mainInput.value);
+			const secIso = parseFloat(secInput.value);
+			const tol = parseFloat(tolInput.value);
+
+			mainVal.textContent = `${mainIso.toFixed(1)}m`;
+			secVal.textContent = `${secIso.toFixed(1)}m`;
+			tolVal.textContent = `${tol.toFixed(2)}m`;
+
+			if (!activeMaterial) return;
+			activeMaterial.setCustomDefine("draw_isolines", isolinesEnabled ? 1 : 0);
+			activeMaterial.customUniforms.isoValues.value = [mainIso, secIso, tol];
+			activeMaterial.customUniforms.isoColorA.value = hexToRgb01(colorAInput.value);
+			activeMaterial.customUniforms.isoColorB.value = hexToRgb01(colorBInput.value);
+		};
+
+		btnToggle.addEventListener("click", () => {
+			isolinesEnabled = !isolinesEnabled;
+			btnToggle.textContent = isolinesEnabled ? "〰 Isolines: ON" : "〰 Isolines: OFF";
+			btnToggle.style.background = isolinesEnabled ? "#0284c7" : "rgba(51, 65, 85, 0.85)";
+			applyIsolines();
+		});
+
+		[mainInput, secInput, tolInput, colorAInput, colorBInput].forEach(el => {
+			el.addEventListener("input", applyIsolines);
+		});
+
+		Potree.loadPointCloud("../pointclouds/dense_cloud_crop2_out_a6ac0ecb.las_converted/metadata.json", "DenseCloud", (e) => {
+			const pc = e.pointcloud;
+			viewer.scene.addPointCloud(pc);
+
+			const material = pc.material;
+			activeMaterial = material;
+			material.size = 1;
+			material.pointSizeType = Potree.PointSizeType.ADAPTIVE;
+			material.activeAttributeName = "elevation";
+
+			// Disable custom_range early-return (default visibleRange is [0.1, 0.9] which clips real world Z)
+			material.setCustomDefine("custom_range", 0);
+
+			// Use actual Z range from position attribute (fallback to world bbox)
+			pc.updateMatrixWorld(true);
+			const bbox = pc.getBoundingBoxWorld();
+			const posAttr = pc.pcoGeometry?.pointAttributes?.attributes?.find(a => a.name === "position");
+			const zMin = Array.isArray(posAttr?.range?.[0]) ? posAttr.range[0][2] : bbox.min.z;
+			const zMax = Array.isArray(posAttr?.range?.[1]) ? posAttr.range[1][2] : bbox.max.z;
+
+			material.elevationRange = [zMin, zMax];
+			material.visibleRange = [zMin - 1, zMax + 1];
+			applyIsolines();
+
+			viewer.zoomTo(pc);
+		});
+	</script>
+
+</body>
+
+</html>
