@@ -21,7 +21,7 @@ export class EptLaszipLoader {
 		let handler = new EptLazBatcher(node);
 
 		try {
-			const {Bounds, Las} = Copc
+			const {Bounds, Las} = window.Copc
 
 			const get = (begin, end) => new Uint8Array(compressed, begin, end - begin)
 

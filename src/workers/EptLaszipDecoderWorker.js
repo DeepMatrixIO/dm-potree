@@ -5,13 +5,18 @@
 
 importScripts('/libs/copc/index.js');
 
-
-
+let lazPerfPromise = null;
+function getLazPerf() {
+	if (!lazPerfPromise) {
+		lazPerfPromise = Copc.Las.PointData.createLazPerf({
+			locateFile: (path) => path.endsWith('.wasm') ? '/libs/copc/laz-perf.wasm' : path,
+		});
+	}
+	return lazPerfPromise;
+}
 
 async function readUsingDataView(event) {
 	//const Copc = await loadWasmModule();
-
-
 
 	performance.mark("laslaz-start");
 
@@ -23,11 +28,13 @@ async function readUsingDataView(event) {
 	// event rather than the point count from the header, since the header has
 	// the point count for the entire file, not just our slice.
 	const u = new Uint8Array(compressed)
+	const lazPerf = await getLazPerf();
 	const buffer = isFullFile
-		? await Copc.Las.PointData.decompressFile(u)
+		? await Copc.Las.PointData.decompressFile(u, lazPerf)
 		: await Copc.Las.PointData.decompressChunk(
 			u,
 			{pointDataRecordFormat, pointDataRecordLength, pointCount},
+			lazPerf,
 		)
 
 	const view = Copc.Las.View.create(buffer, header, eb)

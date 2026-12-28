@@ -5,7 +5,7 @@
 
 //do not use global potree, instead import modules
 
-import {PointCloudCopcGeometryNode, PointCloudEptGeometry} from "../PointCloudEptGeometry.js";
+import {PointCloudCopcGeometry, PointCloudCopcGeometryNode, PointCloudEptGeometry} from "../PointCloudEptGeometry.js";
 import {updateFetchToken} from "../tokenUpdater.js"; //added by jguerrer
 
 export class EptLoader {
@@ -38,8 +38,8 @@ export class CopcLoader {
 		const getter = Getter.http(url);
 		const copc = await Copc.create(getter);
 
-		let geometry = new Potree.PointCloudCopcGeometry(getter, copc);
-		let root = new Potree.PointCloudCopcGeometryNode(geometry);
+		let geometry = new PointCloudCopcGeometry(getter, copc);
+		let root = new PointCloudCopcGeometryNode(geometry);
 
 		//let geometry = new PointCloudCopcGeometry(getter, copc);
 		//let root = new PointCloudCopcGeometryNode(geometry);
