@@ -51,6 +51,7 @@ export {PointCloudMaterial} from "./materials/PointCloudMaterial.js";
 // export {EptZstandardLoader} from "./loader/ept/ZstandardLoader.js"; //not in use here
 // export {EptLoader} from "./loader/EptLoader.js";//not in use here
 
+export {GeoJSONLayer, GeoJSONLoader} from "./loader/GeoJSONLoader.js";
 export {GeoPackageLoader} from "./loader/GeoPackageLoader.js";
 export {POCLoader} from "./loader/POCLoader.js";
 export {PointAttributes} from "./loader/PointAttributes.js";

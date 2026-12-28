@@ -102,6 +102,30 @@ export default defineConfig({
 						res.setHeader('Content-Type', 'application/json');
 						res.end(JSON.stringify({items}));
 						return;
+					} else if (req.url === '/api/geojson') {
+						const pcDir = path.resolve(__dirname, 'pointclouds');
+						const items = [];
+						const walk = (dir, relBase) => {
+							if (!fs.existsSync(dir)) return;
+							for (const entry of fs.readdirSync(dir, {withFileTypes: true})) {
+								const full = path.join(dir, entry.name);
+								const rel = relBase ? `${relBase}/${entry.name}` : entry.name;
+								if (entry.isDirectory()) {
+									walk(full, rel);
+								} else if (entry.name.toLowerCase().endsWith('.geojson')) {
+									items.push({
+										name: entry.name,
+										file: `pointclouds/${rel}`,
+										url: `../pointclouds/${rel.split('/').map(encodeURIComponent).join('/')}`,
+									});
+								}
+							}
+						};
+						walk(pcDir, '');
+						items.sort((a, b) => a.name.localeCompare(b.name));
+						res.setHeader('Content-Type', 'application/json');
+						res.end(JSON.stringify({items}));
+						return;
 					}
 					next();
 				});

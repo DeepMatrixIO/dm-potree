@@ -19,6 +19,7 @@ const EXAMPLE_DESCRIPTIONS = {
 	'camera_animation.html': 'Keyframe camera animation along a 3D trajectory.',
 	'360.html': '360-degree spherical panoramic image overlay aligned with a pointcloud.',
 	'oriented_images.html': 'Camera-calibrated oriented photographs projected onto the 3D scene.',
+	'geojson.html': 'Asynchronous non-blocking GeoJSONLoader over the Vegetation pointcloud with dynamic file selector, feature querying (layer.query), and live per-feature styling.',
 	'geopackage.html': 'OGC GeoPackage vector layer loading and overlay on a pointcloud.',
 	'shapefiles.html': 'ESRI Shapefile vector overlay reprojected onto a pointcloud.',
 	'meshes.html': '3D PLY/OBJ mesh loading alongside a pointcloud.',
